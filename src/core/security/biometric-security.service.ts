@@ -55,8 +55,8 @@ export class BiometricSecurityService {
       // Prioridade 3: Reconhecimento de Íris
       // Fallback: PIN de segurança
       let primaryType: BiometricType = 'NONE';
-      let label = 'PIN de Segurança';
-      let shortLabel = 'PIN';
+      let label = 'Senha do aparelho';
+      let shortLabel = 'senha do aparelho';
       let icon = '🔢';
 
       if (hasHardware) {
@@ -93,8 +93,8 @@ export class BiometricSecurityService {
         isEnrolled: false,
         biometricTypes: ['NONE'],
         primaryType: 'NONE',
-        label: 'PIN de Segurança',
-        shortLabel: 'PIN',
+        label: 'Senha do aparelho',
+        shortLabel: 'senha do aparelho',
         icon: '🔢',
       };
     }
@@ -123,11 +123,9 @@ export class BiometricSecurityService {
       // Executa a autenticação nativa sem bloqueios sintéticos prévios
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage,
-        cancelLabel: 'Digitar PIN',
+        cancelLabel: 'Cancelar',
         fallbackLabel:
-          options?.allowDevicePasscode !== false
-            ? 'Usar Senha do Aparelho'
-            : 'Digitar PIN',
+          options?.allowDevicePasscode !== false ? 'Usar senha do aparelho' : '',
         disableDeviceFallback: options?.allowDevicePasscode === false,
       });
 
@@ -140,7 +138,7 @@ export class BiometricSecurityService {
           result.error === 'user_cancel'
             ? 'Autenticação cancelada.'
             : result.error === 'not_enrolled'
-              ? 'Biometria não cadastrada no aparelho. Digite seu PIN.'
+              ? 'Biometria não cadastrada no aparelho. Entre com a senha da conta.'
               : 'Reconhecimento biométrico não confirmado.',
         ),
       );

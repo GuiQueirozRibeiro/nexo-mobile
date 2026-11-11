@@ -1,10 +1,9 @@
 /**
- * PixReceiptScreen.tsx — Comprovante Bancário Oficial de Transferência PIX
+ * PixReceiptScreen.tsx: comprovante de transferência PIX.
  *
- * Padrão BACEN / SPI (Sistema de Pagamentos Instantâneos):
- * - Exibição de autenticação bancária digital única (EndToEndId).
- * - Identificação completa do pagador e recebedor.
- * - Compartilhamento nativo formatado via WhatsApp, AirDrop, E-mail ou exportação.
+ * Mostra somente o que o Asaas devolveu: identificador da transferência, situação
+ * e, depois da liquidação, o identificador fim a fim do SPI. Nada é preenchido
+ * com valor presumido.
  */
 
 import React from 'react';
@@ -16,15 +15,21 @@ import {
   SafeAreaView,
   ScrollView,
   Share,
+  Linking,
 } from 'react-native';
 
 export interface PixReceiptData {
+  /** Identificador da transferência no Asaas. */
   readonly transferId: string;
-  readonly endToEndId: string;
+  /** Identificador do SPI. Só existe depois da liquidação. */
+  readonly endToEndId: string | null;
+  /** Status devolvido pelo Asaas (DONE, PENDING, BANK_PROCESSING...). */
+  readonly status: string;
+  /** Comprovante emitido pelo Asaas, quando disponível. */
+  readonly receiptUrl: string | null;
   readonly amount: number;
-  readonly recipientName: string;
+  readonly recipientName: string | null;
   readonly recipientKey: string;
-  readonly recipientBank?: string;
   readonly payerName: string;
   readonly timestampIso: string;
   readonly description?: string;
@@ -55,6 +60,11 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
     second: '2-digit',
   });
 
+  const isSettled = receipt.status === 'DONE';
+  const statusLabel = isSettled ? 'Transferência concluída' : 'Em processamento';
+  const endToEndLabel =
+    receipt.endToEndId ?? 'Disponível após a liquidação';
+
   const handleShareReceipt = async () => {
     try {
       const shareMessage = [
@@ -65,18 +75,19 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
         `Valor: ${formatCurrency(receipt.amount)}`,
         `Data/Hora: ${formattedDate}`,
         '----------------------------------------',
+        `Situação: ${statusLabel}`,
+        '----------------------------------------',
         'DESTINATÁRIO:',
-        `Nome: ${receipt.recipientName}`,
+        ...(receipt.recipientName ? [`Nome: ${receipt.recipientName}`] : []),
         `Chave: ${receipt.recipientKey}`,
-        `Instituição: ${receipt.recipientBank ?? 'Banco do Destinatário'}`,
         '----------------------------------------',
         'PAGADOR:',
         `Nome: ${receipt.payerName}`,
-        'Instituição: Nexo Pagamentos S.A. (Asaas BaaS)',
+        'Conta: Nexo Finance (Asaas)',
         '----------------------------------------',
-        'AUTENTICAÇÃO BACEN SPI:',
+        'IDENTIFICAÇÃO:',
         `ID Transação: ${receipt.transferId}`,
-        `ID Fim a Fim (E2E): ${receipt.endToEndId}`,
+        `ID Fim a Fim (E2E): ${endToEndLabel}`,
         '========================================',
         'Comprovante emitido via Nexo Finance Mobile',
       ].join('\n');
@@ -97,9 +108,9 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
         <View style={styles.receiptCard}>
           <View style={styles.headerRow}>
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>COMPROVANTE OFICIAL</Text>
+              <Text style={styles.badgeText}>COMPROVANTE PIX</Text>
             </View>
-            <Text style={styles.brandTitle}>NEXO BANK</Text>
+            <Text style={styles.brandTitle}>NEXO FINANCE</Text>
           </View>
 
           <View style={styles.amountBox}>
@@ -108,8 +119,8 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
               {formatCurrency(receipt.amount)}
             </Text>
             <View style={styles.settledBadge}>
-              <Text style={styles.settledIcon}>✓</Text>
-              <Text style={styles.settledText}>Liquidado pelo BACEN</Text>
+              <Text style={styles.settledIcon}>{isSettled ? '✓' : '…'}</Text>
+              <Text style={styles.settledText}>{statusLabel}</Text>
             </View>
           </View>
 
@@ -118,19 +129,15 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
           {/* Dados do Destinatário */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>DESTINATÁRIO</Text>
-            <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>Nome</Text>
-              <Text style={styles.fieldValue}>{receipt.recipientName}</Text>
-            </View>
+            {receipt.recipientName && (
+              <View style={styles.fieldRow}>
+                <Text style={styles.fieldLabel}>Nome</Text>
+                <Text style={styles.fieldValue}>{receipt.recipientName}</Text>
+              </View>
+            )}
             <View style={styles.fieldRow}>
               <Text style={styles.fieldLabel}>Chave PIX</Text>
               <Text style={styles.fieldValue}>{receipt.recipientKey}</Text>
-            </View>
-            <View style={styles.fieldRow}>
-              <Text style={styles.fieldLabel}>Instituição</Text>
-              <Text style={styles.fieldValue}>
-                {receipt.recipientBank ?? 'Instituição Autorizada BACEN'}
-              </Text>
             </View>
           </View>
 
@@ -145,7 +152,7 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
             </View>
             <View style={styles.fieldRow}>
               <Text style={styles.fieldLabel}>Instituição</Text>
-              <Text style={styles.fieldValue}>Nexo Conta Digital (Asaas BaaS)</Text>
+              <Text style={styles.fieldValue}>Nexo Finance (Asaas)</Text>
             </View>
             {receipt.description && (
               <View style={styles.fieldRow}>
@@ -159,14 +166,14 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
 
           {/* Autenticação BACEN */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>AUTENTICAÇÃO ELETRÔNICA</Text>
+            <Text style={styles.sectionTitle}>IDENTIFICAÇÃO</Text>
             <View style={styles.fieldRowStacked}>
               <Text style={styles.fieldLabel}>ID da Transação</Text>
               <Text style={styles.monoValue}>{receipt.transferId}</Text>
             </View>
             <View style={styles.fieldRowStacked}>
               <Text style={styles.fieldLabel}>Identificador Fim a Fim (E2E ID)</Text>
-              <Text style={styles.monoValue}>{receipt.endToEndId}</Text>
+              <Text style={styles.monoValue}>{endToEndLabel}</Text>
             </View>
             <View style={styles.fieldRow}>
               <Text style={styles.fieldLabel}>Data e Hora</Text>
@@ -183,8 +190,18 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
             activeOpacity={0.8}
           >
             <Text style={styles.shareButtonIcon}>📤</Text>
-            <Text style={styles.shareButtonText}>Compartilhar Comprovante (PDF)</Text>
+            <Text style={styles.shareButtonText}>Compartilhar comprovante</Text>
           </TouchableOpacity>
+
+          {receipt.receiptUrl && (
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={() => void Linking.openURL(receipt.receiptUrl ?? '')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.closeButtonText}>Abrir comprovante do Asaas</Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             style={styles.closeButton}

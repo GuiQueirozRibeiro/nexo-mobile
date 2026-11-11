@@ -1,167 +1,281 @@
 /**
- * App.tsx — Ponto de Entrada Oficial do Aplicativo Nexo Finance Mobile (React Native + Expo)
+ * App.tsx: ponto de entrada do Nexo Finance Mobile (React Native + Expo).
  *
- * Implementa:
- * - App Lock Obrigatório com Face ID / Biometria e PIN de Segurança.
- * - Re-bloqueio automático ao colocar em segundo plano (AppState listener).
- * - Integração completa com o BFF Oficial (https://nexo.eximiatech.com.br/api/*).
- * - Zero vazamento de segredos: todas as chamadas de PIX e Open Finance passam pelo BFF.
- * - Fluxo completo de Transferência PIX com assinatura biométrica.
- * - Validação KYC de Documentos e Prova de Vida Facial (Liveness Check).
+ * - Sessão real: login no Firebase Auth, refresh token no cofre do aparelho.
+ * - Bloqueio por biometria ao abrir e ao voltar do segundo plano.
+ * - Todos os dados e operações passam pelo BFF, sempre com o token do usuário.
+ * - Nenhuma tela recebe dado de exemplo: sem resposta do servidor, a tela mostra
+ *   o estado vazio ou o erro.
  */
 
-import React, { useState, useEffect, useRef } from 'react';
-import { View, StyleSheet, AppState, type AppStateStatus } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  type AppStateStatus,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { registerRootComponent } from 'expo';
+import { fetch as expoFetch } from 'expo/fetch';
 import { StatusBar } from 'expo-status-bar';
-import { NexoBffApiDataSource } from './src/data';
+import {
+  type AuthSession,
+  AuthSessionService,
+  DeviceSecureStore,
+  type ParsedPixQrCode,
+} from './src/core';
+import {
+  AssistantChatDataSource,
+  type AssistantPixAction,
+  type MobileOverview,
+  NexoBffApiDataSource,
+  type StreamingFetch,
+} from './src/data';
 import { AppLockScreen } from './src/presentation/mobile/screens/AppLockScreen';
+import { AssistantScreen } from './src/presentation/mobile/screens/AssistantScreen';
 import { DashboardScreen } from './src/presentation/mobile/screens/DashboardScreen';
-import { PixTransferScreen } from './src/presentation/mobile/screens/PixTransferScreen';
-import { KycIdentityVerificationScreen } from './src/presentation/mobile/screens/KycIdentityVerificationScreen';
-import { SecurityLimitsScreen } from './src/presentation/mobile/screens/SecurityLimitsScreen';
-import { StatementScreen } from './src/presentation/mobile/screens/StatementScreen';
-import { CardsScreen } from './src/presentation/mobile/screens/CardsScreen';
-import { StreetModeProtectionScreen } from './src/presentation/mobile/screens/StreetModeProtectionScreen';
 import { PixQrScannerScreen } from './src/presentation/mobile/screens/PixQrScannerScreen';
-import { PierreAssistantScreen } from './src/presentation/mobile/screens/PierreAssistantScreen';
-import { SavingsBoxesScreen } from './src/presentation/mobile/screens/SavingsBoxesScreen';
+import {
+  type PixTransferPrefill,
+  PixTransferScreen,
+} from './src/presentation/mobile/screens/PixTransferScreen';
+import { SecurityLimitsScreen } from './src/presentation/mobile/screens/SecurityLimitsScreen';
+import {
+  type MobileTransaction,
+  StatementScreen,
+} from './src/presentation/mobile/screens/StatementScreen';
 
-export const nexoBffClient = new NexoBffApiDataSource(
-  'https://nexo.eximiatech.com.br',
+const authService = new AuthSessionService(
+  new DeviceSecureStore(),
+  process.env.EXPO_PUBLIC_FIREBASE_API_KEY ?? '',
 );
+
+const bffClient = new NexoBffApiDataSource(() => authService.getIdToken());
+
+const assistantChat = new AssistantChatDataSource(
+  bffClient.baseUrl,
+  () => bffClient.buildAuthHeaders(),
+  expoFetch as unknown as StreamingFetch,
+);
+
+const ASSISTANT_NAME =
+  process.env.EXPO_PUBLIC_ASSISTANT_NAME?.trim() || 'Assistente Nexo';
 
 type ActiveScreen =
   | 'DASHBOARD'
   | 'PIX_TRANSFER'
   | 'PIX_QR_SCANNER'
-  | 'KYC_VERIFICATION'
   | 'SECURITY_LIMITS'
   | 'STATEMENT'
-  | 'CARDS'
-  | 'STREET_MODE'
-  | 'PIERRE_ASSISTANT'
-  | 'SAVINGS_BOXES';
+  | 'ASSISTANT';
 
 export default function App() {
+  const [isRestoring, setIsRestoring] = useState(true);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [isLocked, setIsLocked] = useState(true);
   const [currentScreen, setCurrentScreen] = useState<ActiveScreen>('DASHBOARD');
-  const appState = useRef(AppState.currentState);
+  const [pixPrefill, setPixPrefill] = useState<PixTransferPrefill | undefined>();
 
-  // Monitora retorno do background para reativar o App Lock
+  const [overview, setOverview] = useState<MobileOverview | null>(null);
+  const [nexoBalance, setNexoBalance] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Recupera a sessão guardada no cofre do aparelho.
+  useEffect(() => {
+    let isMounted = true;
+    void authService.restore().then((restored) => {
+      if (!isMounted) return;
+      setSession(restored);
+      setIsRestoring(false);
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Bloqueia ao voltar do segundo plano. O estado "inactive" não conta: ele também
+  // ocorre durante o Face ID e os diálogos de permissão, com o app ainda na tela.
+  const wentToBackgroundRef = useRef(false);
   useEffect(() => {
     const subscription = AppState.addEventListener(
       'change',
-      (nextAppState: AppStateStatus) => {
-        if (
-          appState.current.match(/inactive|background/) &&
-          nextAppState === 'active'
-        ) {
-          // Usuário voltou ao app: reativa proteção biométrica
+      (nextState: AppStateStatus) => {
+        if (nextState === 'background') {
+          wentToBackgroundRef.current = true;
+          authService.forgetIdToken();
+        } else if (nextState === 'active' && wentToBackgroundRef.current) {
+          wentToBackgroundRef.current = false;
           setIsLocked(true);
         }
-        appState.current = nextAppState;
       },
     );
-
     return () => {
       subscription.remove();
     };
   }, []);
 
-  // 1. TELA DE BLOQUEIO BIOMÉTRICO (APP LOCK)
-  if (isLocked) {
+  const refreshData = useCallback(async () => {
+    setIsRefreshing(true);
+    const [overviewResult, balanceResult] = await Promise.all([
+      bffClient.fetchOverview(),
+      bffClient.fetchAsaasBalance(),
+    ]);
+
+    if (overviewResult.isRight()) {
+      setOverview(overviewResult.value);
+      setLoadError(null);
+    } else {
+      setLoadError(overviewResult.value.message);
+    }
+    // Quem não é titular da conta Nexo recebe recusa do servidor: o saldo fica indisponível.
+    setNexoBalance(balanceResult.isRight() ? balanceResult.value : null);
+    setIsRefreshing(false);
+  }, []);
+
+  const handleUnlock = useCallback(
+    (unlocked: AuthSession) => {
+      setSession(unlocked);
+      setIsLocked(false);
+      void refreshData();
+    },
+    [refreshData],
+  );
+
+  const handleSignOut = useCallback(() => {
+    void authService.signOut();
+    setSession(null);
+    setOverview(null);
+    setNexoBalance(null);
+    setLoadError(null);
+    setPixPrefill(undefined);
+    setCurrentScreen('DASHBOARD');
+    setIsLocked(true);
+  }, []);
+
+  const goToDashboard = useCallback(() => {
+    setPixPrefill(undefined);
+    setCurrentScreen('DASHBOARD');
+  }, []);
+
+  const openTransfer = useCallback((prefill?: PixTransferPrefill) => {
+    setPixPrefill(prefill);
+    setCurrentScreen('PIX_TRANSFER');
+  }, []);
+
+  const handlePixDecoded = useCallback(
+    (parsed: ParsedPixQrCode) => {
+      if (!parsed.pixKey) return;
+      openTransfer({
+        pixKey: parsed.pixKey,
+        amount: parsed.amount,
+        recipientName: parsed.merchantName,
+      });
+    },
+    [openTransfer],
+  );
+
+  const handleAssistantPix = useCallback(
+    (action: AssistantPixAction) => {
+      openTransfer({
+        pixKey: action.pixKey,
+        amount: action.amountBrl,
+        description: action.description,
+      });
+    },
+    [openTransfer],
+  );
+
+  const statementTransactions = useMemo<readonly MobileTransaction[]>(
+    () =>
+      (overview?.transactions ?? []).map((tx) => ({
+        id: tx.id,
+        description: tx.title,
+        amount: tx.amount,
+        category: tx.categoryLabel,
+        date: new Date(tx.dateIso).toLocaleDateString('pt-BR'),
+        dateIso: tx.dateIso,
+        type: tx.type === 'INCOME' ? 'CREDIT' : 'DEBIT',
+        bankName: tx.institution,
+      })),
+    [overview],
+  );
+
+  if (isRestoring) {
+    return (
+      <View style={[styles.root, styles.centered]}>
+        <StatusBar style="light" />
+        <ActivityIndicator color="#ff5500" />
+      </View>
+    );
+  }
+
+  if (isLocked || !session) {
     return (
       <View style={styles.root}>
         <StatusBar style="light" />
         <AppLockScreen
-          userName="Guilherme"
-          onUnlockSuccess={() => setIsLocked(false)}
+          authService={authService}
+          session={session}
+          onUnlockSuccess={handleUnlock}
+          onSignOut={handleSignOut}
         />
       </View>
     );
   }
 
-  // 2. NAVEGAÇÃO DE TELAS INTERNAS
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
 
       {currentScreen === 'DASHBOARD' && (
         <DashboardScreen
-          userName="Guilherme"
-          bffClient={nexoBffClient}
-          onOpenPix={() => setCurrentScreen('PIX_TRANSFER')}
-          onOpenKyc={() => setCurrentScreen('KYC_VERIFICATION')}
+          userName={session.displayName}
+          assistantName={ASSISTANT_NAME}
+          overview={overview}
+          nexoBalance={nexoBalance}
+          loadError={loadError}
+          isRefreshing={isRefreshing}
+          onRefresh={() => void refreshData()}
+          onOpenPix={() => openTransfer()}
           onOpenLimits={() => setCurrentScreen('SECURITY_LIMITS')}
           onOpenStatement={() => setCurrentScreen('STATEMENT')}
-          onOpenCards={() => setCurrentScreen('CARDS')}
-          onOpenStreetMode={() => setCurrentScreen('STREET_MODE')}
           onOpenQrScanner={() => setCurrentScreen('PIX_QR_SCANNER')}
-          onOpenPierre={() => setCurrentScreen('PIERRE_ASSISTANT')}
-          onOpenSavingsBoxes={() => setCurrentScreen('SAVINGS_BOXES')}
+          onOpenAssistant={() => setCurrentScreen('ASSISTANT')}
           onLockApp={() => setIsLocked(true)}
+          onSignOut={handleSignOut}
         />
       )}
 
       {currentScreen === 'PIX_TRANSFER' && (
         <PixTransferScreen
-          bffClient={nexoBffClient}
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          onTransferSuccess={() => {
-            // Callback opcional após transferência bem sucedida
-          }}
-        />
-      )}
-
-      {currentScreen === 'KYC_VERIFICATION' && (
-        <KycIdentityVerificationScreen
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          onVerificationComplete={() => {
-            // Atualiza status de verificação da conta
-          }}
-        />
-      )}
-
-      {currentScreen === 'SECURITY_LIMITS' && (
-        <SecurityLimitsScreen onBack={() => setCurrentScreen('DASHBOARD')} />
-      )}
-
-      {currentScreen === 'STATEMENT' && (
-        <StatementScreen onBack={() => setCurrentScreen('DASHBOARD')} />
-      )}
-
-      {currentScreen === 'CARDS' && (
-        <CardsScreen
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          onPayWithPix={() => setCurrentScreen('PIX_TRANSFER')}
-        />
-      )}
-
-      {currentScreen === 'STREET_MODE' && (
-        <StreetModeProtectionScreen
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          onRequestLivenessCheck={() => setCurrentScreen('KYC_VERIFICATION')}
+          bffClient={bffClient}
+          payerName={session.displayName}
+          prefill={pixPrefill}
+          onBack={goToDashboard}
+          onTransferDone={() => void refreshData()}
         />
       )}
 
       {currentScreen === 'PIX_QR_SCANNER' && (
-        <PixQrScannerScreen
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          onQrDecoded={() => {
-            setCurrentScreen('PIX_TRANSFER');
-          }}
-        />
+        <PixQrScannerScreen onBack={goToDashboard} onPixDecoded={handlePixDecoded} />
       )}
 
-      {currentScreen === 'PIERRE_ASSISTANT' && (
-        <PierreAssistantScreen onBack={() => setCurrentScreen('DASHBOARD')} />
+      {currentScreen === 'SECURITY_LIMITS' && (
+        <SecurityLimitsScreen bffClient={bffClient} onBack={goToDashboard} />
       )}
 
-      {currentScreen === 'SAVINGS_BOXES' && (
-        <SavingsBoxesScreen
-          onBack={() => setCurrentScreen('DASHBOARD')}
-          accountBalance={1500.0}
+      {currentScreen === 'STATEMENT' && (
+        <StatementScreen onBack={goToDashboard} transactions={statementTransactions} />
+      )}
+
+      {currentScreen === 'ASSISTANT' && (
+        <AssistantScreen
+          assistantName={ASSISTANT_NAME}
+          chat={assistantChat}
+          onBack={goToDashboard}
+          onReviewPix={handleAssistantPix}
         />
       )}
     </View>
@@ -172,6 +286,10 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#0b0c0e',
+  },
+  centered: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 

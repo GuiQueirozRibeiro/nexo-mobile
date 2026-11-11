@@ -17,8 +17,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "br.com.eximiatech.nexo",
       "infoPlist": {
-        "NSFaceIDUsageDescription": "Autorize transferências PIX instantâneas e desbloqueio do app com Face ID no Nexo Finance.",
-        "NSCameraUsageDescription": "O Nexo Finance utiliza a câmera exclusivamente para validação de documentos oficiais e prova de vida facial (KYC)."
+        "NSFaceIDUsageDescription": "O Nexo Finance usa o Face ID para desbloquear o aplicativo e confirmar transferências PIX.",
+        "NSCameraUsageDescription": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos."
       }
     },
     "android": {
@@ -39,6 +39,17 @@
       "eas": {
         "projectId": "0181d43a-5f59-4c73-90ca-9db10cde7b8a"
       }
-    }
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
+    ]
   }
 }

@@ -22,10 +22,12 @@ export interface MobileTransaction {
   readonly description: string;
   readonly amount: number;
   readonly category: string;
+  /** Data já formatada para exibição. */
   readonly date: string;
+  /** Data original do lançamento, usada na exportação OFX. */
+  readonly dateIso: string;
   readonly type: 'CREDIT' | 'DEBIT';
   readonly bankName?: string;
-  readonly endToEndId?: string;
 }
 
 interface StatementScreenProps {
@@ -35,74 +37,11 @@ interface StatementScreenProps {
 
 type FilterType = 'ALL' | 'INCOME' | 'EXPENSE' | 'PIX';
 
-const DEFAULT_SAMPLE_TRANSACTIONS: readonly MobileTransaction[] = [
-  {
-    id: 'tx-1',
-    description: 'PIX Recebido • João da Silva',
-    amount: 850.0,
-    category: 'Transferência Recebida',
-    date: 'Hoje, 10:20',
-    type: 'CREDIT',
-    bankName: 'Asaas Pagamentos S.A.',
-    endToEndId: 'E00038166202403101020a891f74',
-  },
-  {
-    id: 'tx-2',
-    description: 'Supermercado Pão de Açúcar',
-    amount: 142.3,
-    category: 'Alimentação',
-    date: 'Hoje, 08:45',
-    type: 'DEBIT',
-    bankName: 'Nexo Mastercard',
-    endToEndId: 'E00038166202403100845c432d11',
-  },
-  {
-    id: 'tx-3',
-    description: 'Posto Shell Combustível',
-    amount: 89.5,
-    category: 'Transporte',
-    date: 'Ontem, 19:40',
-    type: 'DEBIT',
-    bankName: 'Nexo Mastercard',
-    endToEndId: 'E00038166202403091940b221010',
-  },
-  {
-    id: 'tx-4',
-    description: 'Assinatura Google Cloud & Vercel',
-    amount: 65.0,
-    category: 'Tecnologia & Serviços',
-    date: '08 Mar, 14:12',
-    type: 'DEBIT',
-    bankName: 'Nexo Virtual',
-    endToEndId: 'E00038166202403081412e884192',
-  },
-  {
-    id: 'tx-5',
-    description: 'Aluguel & Condomínio',
-    amount: 450.0,
-    category: 'Moradia',
-    date: '05 Mar, 11:30',
-    type: 'DEBIT',
-    bankName: 'Boleto Febraban',
-    endToEndId: 'E00038166202403051130a009182',
-  },
-  {
-    id: 'tx-6',
-    description: 'Farmácia Drogasil',
-    amount: 54.2,
-    category: 'Saúde',
-    date: '03 Mar, 16:15',
-    type: 'DEBIT',
-    bankName: 'Nexo Mastercard',
-    endToEndId: 'E00038166202403031615d774211',
-  },
-];
-
 export const StatementScreen: React.FC<StatementScreenProps> = ({
   onBack,
   transactions = [],
 }) => {
-  const activeTransactions = transactions.length > 0 ? transactions : DEFAULT_SAMPLE_TRANSACTIONS;
+  const activeTransactions = transactions;
   const [filterType, setFilterType] = useState<FilterType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTx, setSelectedTx] = useState<MobileTransaction | null>(null);
@@ -170,7 +109,7 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   const handleShareReceipt = async (tx: MobileTransaction) => {
     try {
       await Share.share({
-        message: `Comprovante Nexo Bank\n\nOperação: ${tx.description}\nValor: ${formatCurrency(tx.amount)}\nData: ${tx.date}\nID: ${tx.id}\nEnd-to-End: ${tx.endToEndId ?? 'N/A'}\nStatus: Liquidado com Sucesso`,
+        message: `Lançamento Nexo Finance\n\nOperação: ${tx.description}\nValor: ${formatCurrency(tx.amount)}\nData: ${tx.date}${tx.bankName ? `\nInstituição: ${tx.bankName}` : ''}`,
       });
     } catch {
       Alert.alert('Erro', 'Não foi possível compartilhar o comprovante.');
@@ -180,15 +119,15 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
   const handleExportOfx = async () => {
     try {
       const ofxContent = StatementExporterService.generateOfx({
-        bankName: 'Nexo Bank Pagamentos S.A.',
-        bankCode: '341',
-        accountNumber: '99412-8',
+        bankName: 'Nexo Finance',
+        bankCode: '000',
+        accountNumber: 'CONSOLIDADO',
         transactions: transactions.map((t) => ({
           id: t.id,
           description: t.description,
           amount: t.amount,
           type: t.type,
-          dateIso: new Date().toISOString(),
+          dateIso: t.dateIso,
           category: t.category,
         })),
       });
@@ -252,20 +191,12 @@ export const StatementScreen: React.FC<StatementScreenProps> = ({
                 <Text style={styles.detailLabel}>Data e Hora</Text>
                 <Text style={styles.detailValue}>{selectedTx.date}</Text>
               </View>
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Instituição</Text>
-                <Text style={styles.detailValue}>{selectedTx.bankName ?? 'Nexo Bank Asaas'}</Text>
-              </View>
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Tarifa Bancária</Text>
-                <Text style={styles.detailValueGreen}>R$ 0,00 (Gratuito)</Text>
-              </View>
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Autenticação BACEN</Text>
-                <Text style={styles.detailValueSmall}>
-                  {selectedTx.endToEndId ?? `E00038166${selectedTx.id.replace(/\D/g, '')}`}
-                </Text>
-              </View>
+              {selectedTx.bankName && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Instituição</Text>
+                  <Text style={styles.detailValue}>{selectedTx.bankName}</Text>
+                </View>
+              )}
             </View>
 
             <View style={styles.receiptActions}>

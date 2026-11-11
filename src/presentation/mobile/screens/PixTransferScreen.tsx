@@ -1,5 +1,10 @@
 /**
- * PixTransferScreen.tsx — Tela Nativa de Transferência PIX com Validação Biométrica, Agendamento e Contatos Favoritos
+ * PixTransferScreen.tsx: transferência PIX por chave.
+ *
+ * - Os limites exibidos vêm do servidor, que é quem decide se a transferência passa.
+ * - A confirmação exige biometria no aparelho.
+ * - O comprovante mostra apenas o que o Asaas devolveu. Se o servidor recusar ou
+ *   a resposta não chegar, a tela informa o erro e não gera comprovante.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -16,34 +21,44 @@ import {
 } from 'react-native';
 import { BiometricSecurityService, type BiometricCapability } from '../../../core';
 import { type PixKeyType, PixKeyValidator } from '../../../domain';
-import type { NexoBffApiDataSource } from '../../../data';
+import type { MobileTransferLimits, NexoBffApiDataSource } from '../../../data';
 import { PixReceiptScreen, type PixReceiptData } from './PixReceiptScreen';
+
+export interface PixTransferPrefill {
+  readonly pixKey: string;
+  readonly amount?: number;
+  readonly description?: string;
+  /** Nome do recebedor lido do QR Code, quando houver. */
+  readonly recipientName?: string;
+}
 
 interface PixTransferScreenProps {
   readonly bffClient: NexoBffApiDataSource;
+  readonly payerName: string;
+  readonly prefill?: PixTransferPrefill;
   readonly onBack: () => void;
-  readonly onTransferSuccess: (amount: number, recipientKey: string) => void;
+  readonly onTransferDone: () => void;
 }
 
-const FAVORITE_CONTACTS = [
-  { name: 'Guilherme Queiroz', key: 'guilherme@eximiatech.com.br', type: 'EMAIL' as PixKeyType, initials: 'GQ' },
-  { name: 'Fornecedor Cloud', key: 'financeiro@cloudinfra.com', type: 'EMAIL' as PixKeyType, initials: 'FC' },
-  { name: 'Reserva Exímia', key: '025.620.561-24', type: 'CPF' as PixKeyType, initials: 'RE' },
-] as const;
+const formatCurrency = (val: number): string =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
 
 export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
   bffClient,
+  payerName,
+  prefill,
   onBack,
-  onTransferSuccess,
+  onTransferDone,
 }) => {
-  const [amountRaw, setAmountRaw] = useState('');
-  const [pixKey, setPixKey] = useState('');
-  const [description, setDescription] = useState('');
-  const [keyType, setKeyType] = useState<PixKeyType>('RANDOM');
-  const [isValidKey, setIsValidKey] = useState(false);
+  const [amountRaw, setAmountRaw] = useState(
+    prefill?.amount ? String(Math.round(prefill.amount * 100)) : '',
+  );
+  const [pixKey, setPixKey] = useState(prefill?.pixKey ?? '');
+  const [description, setDescription] = useState(prefill?.description ?? '');
   const [isLoading, setIsLoading] = useState(false);
   const [capabilities, setCapabilities] = useState<BiometricCapability | null>(null);
-  const [isScheduled, setIsScheduled] = useState(false);
+  const [limits, setLimits] = useState<MobileTransferLimits | null>(null);
+  const [limitsError, setLimitsError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PixReceiptData | null>(null);
 
   const biometricService = React.useMemo(
@@ -56,95 +71,73 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
     void biometricService.getCapabilities().then((cap) => {
       if (isMounted) setCapabilities(cap);
     });
+    void bffClient.fetchTransferLimits().then((result) => {
+      if (!isMounted) return;
+      if (result.isRight()) {
+        setLimits(result.value);
+      } else {
+        setLimitsError(result.value.message);
+      }
+    });
     return () => {
       isMounted = false;
     };
-  }, [biometricService]);
+  }, [biometricService, bffClient]);
 
-  const handleKeyChange = (val: string) => {
-    setPixKey(val);
-    const validation = PixKeyValidator.detectAndValidate(val);
-    if (validation.isRight()) {
-      setIsValidKey(true);
-      setKeyType(validation.value.type);
-    } else {
-      setIsValidKey(false);
-    }
-  };
+  const keyValidation = PixKeyValidator.detectAndValidate(pixKey);
+  const validKey: { readonly type: PixKeyType; readonly value: string } | null =
+    keyValidation.isRight() ? keyValidation.value : null;
 
-  const handleSelectFavorite = (fav: typeof FAVORITE_CONTACTS[number]) => {
-    setPixKey(fav.key);
-    setKeyType(fav.type);
-    setIsValidKey(true);
-  };
+  const amountDigits = amountRaw.replace(/\D/g, '');
+  const currentAmount = amountDigits ? parseInt(amountDigits, 10) / 100 : 0;
 
-  const parseAmountNumber = (): number => {
-    const clean = amountRaw.replace(/\D/g, '');
-    return clean ? parseInt(clean, 10) / 100 : 0;
-  };
-
-  const formatCurrency = (val: number): string => {
-    return new Intl.NumberFormat('pt-BR', {
-      style: 'currency',
-      currency: 'BRL',
-    }).format(val);
-  };
+  const availableToday =
+    limits && limits.spentTodayBrl !== null
+      ? Math.max(0, limits.dailyBrl - limits.spentTodayBrl)
+      : null;
+  const exceedsLimit = limits !== null && currentAmount > limits.perTransferBrl;
 
   const handleConfirmPix = async () => {
-    const amount = parseAmountNumber();
-    if (amount <= 0) {
-      Alert.alert('Valor inválido', 'Digite um valor maior que R$ 0,00.');
-      return;
-    }
-    if (!isValidKey) {
-      Alert.alert('Chave PIX inválida', 'Verifique a chave digitada.');
-      return;
-    }
+    if (!validKey || currentAmount <= 0 || isLoading) return;
 
-    // 1. AUTORIZAÇÃO BIOMÉTRICA OBRIGATÓRIA (FACE ID / DIGITAL)
     const authResult = await biometricService.authenticatePixTransfer({
-      amountFormatted: formatCurrency(amount),
-      recipientName: pixKey,
+      amountFormatted: formatCurrency(currentAmount),
+      recipientName: validKey.value,
     });
-
     if (authResult.isLeft()) {
-      Alert.alert('Autenticação Recusada', authResult.value.message);
+      Alert.alert('Autenticação recusada', authResult.value.message);
       return;
     }
 
-    // 2. ENVIO AO GATEWAY ASAAS VIA BFF
     setIsLoading(true);
     const transferResult = await bffClient.executePixTransfer({
-      amount,
-      pixKey,
-      pixKeyType: keyType,
-      description: description.trim() || (isScheduled ? 'PIX Agendado Nexo' : 'Transferência PIX Nexo'),
+      amount: currentAmount,
+      pixKey: validKey.value,
+      pixKeyType: validKey.type,
+      description: description.trim() || 'Transferência PIX Nexo',
     });
     setIsLoading(false);
 
-    if (transferResult.isRight()) {
-      const receiptData: PixReceiptData = {
-        transferId: transferResult.value.transferId || `tx-pix-${Date.now()}`,
-        endToEndId:
-          transferResult.value.endToEndId ||
-          `E00038166${new Date().toISOString().replace(/\D/g, '')}`,
-        amount,
-        recipientName: pixKey.includes('@') ? pixKey.split('@')[0] ?? pixKey : 'Beneficiário PIX',
-        recipientKey: pixKey,
-        recipientBank: 'Instituição Bancária Autorizada (BACEN)',
-        payerName: 'Guilherme Ribeiro',
-        timestampIso: new Date().toISOString(),
-        description: description.trim() || undefined,
-      };
-
-      setReceipt(receiptData);
-      onTransferSuccess(amount, pixKey);
-    } else {
-      Alert.alert('Falha na Transferência', transferResult.value.message);
+    if (transferResult.isLeft()) {
+      Alert.alert('Transferência não realizada', transferResult.value.message);
+      return;
     }
+
+    setReceipt({
+      transferId: transferResult.value.transferId,
+      endToEndId: transferResult.value.endToEndId,
+      status: transferResult.value.status,
+      receiptUrl: transferResult.value.receiptUrl,
+      amount: currentAmount,
+      recipientName: prefill?.recipientName ?? null,
+      recipientKey: validKey.value,
+      payerName,
+      timestampIso: new Date().toISOString(),
+      description: description.trim() || undefined,
+    });
+    onTransferDone();
   };
 
-  // Se tiver recibo pronto, renderiza a tela oficial com compartilhamento nativo
   if (receipt) {
     return (
       <PixReceiptScreen
@@ -157,7 +150,7 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
     );
   }
 
-  const currentAmount = parseAmountNumber();
+  const canSubmit = validKey !== null && currentAmount > 0 && !isLoading && !exceedsLimit;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -169,132 +162,97 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
         <View style={{ width: 60 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
-        {/* Banner Ilustrado Limpo */}
-        <View style={styles.bannerBox}>
-          <Text style={styles.bannerEmoji}>⚡</Text>
-          <Text style={styles.bannerTitle}>PIX Instantâneo 24/7</Text>
-          <Text style={styles.bannerSub}>Envio em segundos via Banco Central (BACEN)</Text>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.card}>
+          <Text style={styles.inputLabel}>LIMITES AGORA</Text>
+          {limits ? (
+            <Text style={styles.scheduleSubText}>
+              Por transferência: {formatCurrency(limits.perTransferBrl)}
+              {'\n'}
+              Disponível hoje:{' '}
+              {availableToday === null ? 'não informado' : formatCurrency(availableToday)} de{' '}
+              {formatCurrency(limits.dailyBrl)}
+            </Text>
+          ) : (
+            <Text style={styles.scheduleSubText}>
+              {limitsError ?? 'Consultando limites no servidor...'}
+            </Text>
+          )}
         </View>
 
-        {/* Card de Valor */}
         <View style={styles.card}>
-          <Text style={styles.inputLabel}>QUAL O VALOR DO PIX?</Text>
+          <Text style={styles.inputLabel}>VALOR</Text>
           <TextInput
             style={styles.amountInput}
             placeholder="R$ 0,00"
             placeholderTextColor="#4b5563"
             keyboardType="numeric"
-            value={amountRaw ? formatCurrency(currentAmount) : ''}
-            onChangeText={(val) => setAmountRaw(val)}
+            value={amountDigits ? formatCurrency(currentAmount) : ''}
+            onChangeText={setAmountRaw}
           />
+          {exceedsLimit && limits && (
+            <Text style={styles.scheduleSubText}>
+              Acima do limite por transferência neste horário (
+              {formatCurrency(limits.perTransferBrl)}).
+            </Text>
+          )}
         </View>
 
-        {/* Contatos Frequentes / Favoritos */}
-        <View style={styles.card}>
-          <Text style={styles.inputLabel}>CONTATOS FAVORITOS</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.favoritesRow}>
-            {FAVORITE_CONTACTS.map((fav) => (
-              <TouchableOpacity
-                key={fav.key}
-                style={[styles.favChip, pixKey === fav.key && styles.favChipActive]}
-                onPress={() => handleSelectFavorite(fav)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.favAvatar}>
-                  <Text style={styles.favAvatarText}>{fav.initials}</Text>
-                </View>
-                <Text style={styles.favName}>{fav.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-        </View>
-
-        {/* Card de Chave PIX */}
         <View style={styles.card}>
           <View style={styles.labelRow}>
             <Text style={styles.inputLabel}>CHAVE PIX DO DESTINATÁRIO</Text>
-            {isValidKey && (
-              <Text style={styles.validKeyBadge}>✓ {keyType}</Text>
-            )}
+            {validKey && <Text style={styles.validKeyBadge}>✓ {validKey.type}</Text>}
           </View>
           <TextInput
             style={styles.textInput}
-            placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"
+            placeholder="CPF, e-mail, telefone ou chave aleatória"
             placeholderTextColor="#4b5563"
             autoCapitalize="none"
+            autoCorrect={false}
             value={pixKey}
-            onChangeText={handleKeyChange}
+            onChangeText={setPixKey}
           />
+          {prefill?.recipientName && (
+            <Text style={styles.scheduleSubText}>
+              Recebedor informado no QR Code: {prefill.recipientName}
+            </Text>
+          )}
         </View>
 
-        {/* Agendamento de PIX */}
-        <View style={styles.card}>
-          <View style={styles.scheduleRow}>
-            <div>
-              <Text style={styles.inputLabel}>DATA DO PAGAMENTO</Text>
-              <Text style={styles.scheduleSubText}>
-                {isScheduled ? 'Agendado para o próximo dia útil' : 'Transferir imediatamente'}
-              </Text>
-            </div>
-            <TouchableOpacity
-              style={[styles.toggleBtn, isScheduled && styles.toggleBtnActive]}
-              onPress={() => setIsScheduled(!isScheduled)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.toggleBtnText}>
-                {isScheduled ? '📅 Agendado' : '⚡ Agora'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Campo Descrição */}
         <View style={styles.card}>
           <Text style={styles.inputLabel}>IDENTIFICAÇÃO (OPCIONAL)</Text>
           <TextInput
             style={styles.textInput}
-            placeholder="Ex.: Aluguel, almoço, serviço"
+            placeholder="Ex.: aluguel, almoço, serviço"
             placeholderTextColor="#4b5563"
+            maxLength={140}
             value={description}
             onChangeText={setDescription}
           />
         </View>
 
-        {/* Banner de Segurança Bancária Flexível */}
         <View style={styles.securityBanner}>
-          <Text style={styles.securityBannerIcon}>
-            {capabilities?.icon ?? '🔒'}
-          </Text>
+          <Text style={styles.securityBannerIcon}>{capabilities?.icon ?? '🔒'}</Text>
           <View style={{ flex: 1 }}>
-            <Text style={styles.securityBannerTitle}>
-              {capabilities?.primaryType === 'FACIAL_RECOGNITION'
-                ? 'Assinatura via Face ID'
-                : capabilities?.primaryType === 'FINGERPRINT'
-                  ? 'Assinatura via Sensor Biométrico'
-                  : 'Autenticação Bancária de Segurança'}
-            </Text>
+            <Text style={styles.securityBannerTitle}>Confirmação por biometria</Text>
             <Text style={styles.securityBannerText}>
-              A transferência será assinada com autenticação biométrica e liquidada no Asaas em segundos.
+              O envio só acontece depois da sua confirmação neste aparelho, e o
+              servidor confere os limites antes de mandar ao Asaas.
             </Text>
           </View>
         </View>
 
         <TouchableOpacity
-          style={[
-            styles.primaryButton,
-            (!isValidKey || currentAmount <= 0 || isLoading) &&
-              styles.disabledButton,
-          ]}
+          style={[styles.primaryButton, !canSubmit && styles.disabledButton]}
           onPress={() => void handleConfirmPix()}
-          disabled={!isValidKey || currentAmount <= 0 || isLoading}
+          disabled={!canSubmit}
           activeOpacity={0.8}
         >
           {isLoading ? (
             <ActivityIndicator color="#ffffff" />
           ) : (
             <Text style={styles.primaryButtonText}>
-              {capabilities?.icon ?? '🔒'} {isScheduled ? 'Agendar PIX' : 'Transferir com'} {capabilities?.label ?? 'Face ID'}
+              {capabilities?.icon ?? '🔒'} Transferir {currentAmount > 0 ? formatCurrency(currentAmount) : ''}
             </Text>
           )}
         </TouchableOpacity>

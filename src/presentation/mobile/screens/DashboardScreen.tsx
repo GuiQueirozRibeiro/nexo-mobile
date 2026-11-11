@@ -1,8 +1,12 @@
 /**
- * DashboardScreen.tsx — Dashboard Mobile Oficial da Nexo Finance (React Native)
+ * DashboardScreen.tsx: painel inicial do aplicativo.
+ *
+ * Tela só de apresentação: recebe os dados reais já carregados (contas conectadas
+ * e lançamentos lidos do servidor) e não cria nenhum valor por conta própria.
+ * Sem dados, mostra o estado vazio ou o erro devolvido pelo servidor.
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -13,64 +17,71 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native';
-import type { NexoBffApiDataSource } from '../../../data';
-
-interface BankAccountItem {
-  readonly id: string;
-  readonly name: string;
-  readonly balance: number;
-  readonly coordinates: string;
-  readonly color: string;
-}
-
-interface TransactionItem {
-  readonly id: string;
-  readonly description: string;
-  readonly amount: number;
-  readonly category: string;
-  readonly date: string;
-  readonly type: 'CREDIT' | 'DEBIT';
-}
+import type { MobileOverview } from '../../../data';
 
 interface DashboardScreenProps {
   readonly userName: string;
-  readonly bffClient: NexoBffApiDataSource;
+  readonly assistantName: string;
+  readonly overview: MobileOverview | null;
+  /** Saldo da conta Nexo no Asaas. `null` quando o usuário não é titular ou a leitura falhou. */
+  readonly nexoBalance: number | null;
+  readonly loadError: string | null;
+  readonly isRefreshing: boolean;
+  readonly onRefresh: () => void;
   readonly onOpenPix: () => void;
-  readonly onOpenKyc: () => void;
   readonly onOpenLimits: () => void;
   readonly onOpenStatement: () => void;
-  readonly onOpenCards: () => void;
-  readonly onOpenStreetMode: () => void;
   readonly onOpenQrScanner: () => void;
-  readonly onOpenPierre: () => void;
-  readonly onOpenSavingsBoxes: () => void;
+  readonly onOpenAssistant: () => void;
   readonly onLockApp: () => void;
+  readonly onSignOut: () => void;
 }
+
+const RECENT_TRANSACTIONS_COUNT = 6;
 
 export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   userName,
-  bffClient,
+  assistantName,
+  overview,
+  nexoBalance,
+  loadError,
+  isRefreshing,
+  onRefresh,
   onOpenPix,
-  onOpenKyc,
   onOpenLimits,
   onOpenStatement,
-  onOpenCards,
-  onOpenStreetMode,
   onOpenQrScanner,
-  onOpenPierre,
-  onOpenSavingsBoxes,
+  onOpenAssistant,
   onLockApp,
+  onSignOut,
 }) => {
   const [hideBalances, setHideBalances] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [consolidatedBalance, setConsolidatedBalance] = useState<number>(0);
-  const [monthIncome] = useState<number>(0);
-  const [monthExpense] = useState<number>(0);
-  const [isKycVerified, setIsKycVerified] = useState(false);
 
-  // Contas reais Open Finance
-  const [bankAccounts, setBankAccounts] = useState<readonly BankAccountItem[]>([]);
-  const [recentTransactions, setRecentTransactions] = useState<readonly TransactionItem[]>([]);
+  const accounts = overview?.accounts ?? [];
+  const transactions = overview?.transactions ?? [];
+
+  const summary = useMemo(() => {
+    const monthPrefix = new Date().toISOString().slice(0, 7);
+    let incomeCents = 0;
+    let expenseCents = 0;
+    let count = 0;
+    for (const tx of transactions) {
+      if (!tx.dateIso.startsWith(monthPrefix)) continue;
+      count += 1;
+      const cents = Math.round(tx.amount * 100);
+      if (tx.type === 'INCOME') incomeCents += cents;
+      else expenseCents += cents;
+    }
+    const consolidatedCents = accounts
+      .filter((acc) => acc.consentStatus === 'AUTHORIZED')
+      .reduce((sum, acc) => sum + Math.round(acc.balance * 100), 0);
+    return {
+      consolidated: consolidatedCents / 100,
+      income: incomeCents / 100,
+      expense: expenseCents / 100,
+      count,
+    };
+  }, [accounts, transactions]);
 
   const formatCurrency = (val: number): string => {
     if (hideBalances) return '••••••';
@@ -80,86 +91,50 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     }).format(val);
   };
 
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    // Sincroniza saldo Asaas no BFF
-    const res = await bffClient.fetchAsaasRealBalance();
-    if (res.isRight()) {
-      setConsolidatedBalance(res.value);
-    }
-    setIsRefreshing(false);
+  const formatDate = (iso: string): string => {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime())
+      ? ''
+      : date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   };
 
-  const handleConnectBank = async () => {
+  const handleConnectBank = () => {
     Alert.alert(
-      'Open Finance Brasil • Pluggy Connect',
-      'Gerando token de conexão segura para sincronizar suas contas bancárias.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Conectar Pluggy Bank',
-          onPress: async () => {
-            const tokenRes = await bffClient.createPluggyConnectToken('client_mobile_001');
-            if (tokenRes.isRight()) {
-              Alert.alert(
-                'Pluggy Conectado',
-                'Instituição autorizada via Open Finance! As contas sincronizarão em segundo plano.',
-              );
-              setBankAccounts([
-                {
-                  id: 'acc-pluggy-01',
-                  name: 'Pluggy Bank Sandbox',
-                  balance: 2450.0,
-                  coordinates: 'Ag 0001 • C/C 98412-5',
-                  color: '#ff5500',
-                },
-              ]);
-              setConsolidatedBalance((prev) => prev + 2450.0);
-            } else {
-              Alert.alert('Aviso Open Finance', tokenRes.value.message);
-            }
-          },
-        },
-      ],
+      'Conectar banco',
+      'A conexão de bancos por Open Finance é feita no portal web (nexo.eximiatech.com.br). As contas conectadas lá aparecem aqui ao atualizar.',
     );
   };
 
-  const handleChargeQr = async () => {
-    const qrRes = await bffClient.createPixQrCharge({
-      amount: 150.0,
-      description: 'Cobrança PIX Mobile',
-    });
-    if (qrRes.isRight()) {
-      Alert.alert(
-        'QR Code PIX Gerado',
-        `Código Copia e Cola gerado com sucesso pelo gateway Asaas:\n\n${qrRes.value.copyPasteCode.slice(0, 40)}...`,
-      );
-    } else {
-      Alert.alert('Erro ao emitir QR Code', qrRes.value.message);
-    }
+  const handleSignOut = () => {
+    Alert.alert('Sair da conta', 'Será preciso entrar com e-mail e senha de novo.', [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Sair', style: 'destructive', onPress: onSignOut },
+    ]);
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Topo Estilo Nubank */}
       <View style={styles.header}>
         <View style={styles.userInfo}>
           <TouchableOpacity
             style={styles.avatarCircle}
-            onPress={onOpenKyc}
+            onPress={handleSignOut}
             activeOpacity={0.8}
           >
             <Text style={styles.avatarText}>
               {userName.slice(0, 2).toUpperCase()}
             </Text>
-            {isKycVerified && <View style={styles.avatarKycBadge} />}
           </TouchableOpacity>
           <View>
             <Text style={styles.greeting}>Olá, {userName}</Text>
-            <View style={styles.cloudBadge}>
-              <View style={styles.cloudDot} />
-              <Text style={styles.cloudText}>Sincronizado Cloud Firestore</Text>
-            </View>
+            {overview?.updatedAtIso && (
+              <View style={styles.cloudBadge}>
+                <View style={styles.cloudDot} />
+                <Text style={styles.cloudText}>
+                  Dados de {formatDate(overview.updatedAtIso)}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -187,60 +162,73 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
-            onRefresh={() => void handleRefresh()}
+            onRefresh={onRefresh}
             tintColor="#ff5500"
           />
         }
       >
-        {/* Card Saldo Consolidado Open Finance */}
+        {loadError && (
+          <TouchableOpacity
+            style={styles.kycBanner}
+            onPress={onRefresh}
+            activeOpacity={0.8}
+          >
+            <View style={styles.kycBannerLeft}>
+              <Text style={styles.kycBannerIcon}>⚠️</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.kycBannerTitle}>
+                  Não foi possível carregar seus dados
+                </Text>
+                <Text style={styles.kycBannerSubtitle}>
+                  {loadError} Toque para tentar de novo.
+                </Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+        )}
+
         <View style={styles.balanceCard}>
-          <Text style={styles.balanceLabel}>
-            SALDO CONSOLIDADO OPEN FINANCE
-          </Text>
+          <Text style={styles.balanceLabel}>SALDO DAS CONTAS CONECTADAS</Text>
           <Text style={styles.balanceValue}>
-            {formatCurrency(consolidatedBalance)}
+            {formatCurrency(summary.consolidated)}
           </Text>
 
           <View style={styles.balanceMetricsRow}>
             <View>
               <Text style={styles.metricLabel}>Entradas no mês</Text>
               <Text style={styles.metricValueGreen}>
-                {formatCurrency(monthIncome)}
+                {formatCurrency(summary.income)}
               </Text>
             </View>
             <View style={styles.metricDivider} />
             <View>
               <Text style={styles.metricLabel}>Saídas no mês</Text>
               <Text style={styles.metricValue}>
-                {formatCurrency(monthExpense)}
+                {formatCurrency(summary.expense)}
               </Text>
             </View>
             <View style={styles.metricDivider} />
             <View>
-              <Text style={styles.metricLabel}>Saúde</Text>
-              <Text style={styles.metricValueAccent}>100/100</Text>
+              <Text style={styles.metricLabel}>Conta Nexo</Text>
+              <Text style={styles.metricValueAccent}>
+                {nexoBalance === null ? 'Indisponível' : formatCurrency(nexoBalance)}
+              </Text>
             </View>
           </View>
         </View>
 
-        {/* Atalhos Rápidos Circulares (Padrão Nubank) */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.quickActionsContainer}
         >
           {[
-            { id: 'pix', label: 'Transferir Pix', icon: '⚡', onPress: onOpenPix, badge: 'Biometria' },
-            { id: 'scan', label: 'Pagar QR', icon: '📷', onPress: onOpenQrScanner },
-            { id: 'boxes', label: 'Caixinhas', icon: '📦', onPress: onOpenSavingsBoxes, badge: '100% CDI' },
-            { id: 'pierre', label: 'Pierre IA', icon: '✨', onPress: onOpenPierre, badge: 'IA' },
+            { id: 'pix', label: 'Transferir Pix', icon: '⚡', onPress: onOpenPix },
+            { id: 'scan', label: 'Ler QR ou boleto', icon: '📷', onPress: onOpenQrScanner },
+            { id: 'assistant', label: assistantName, icon: '✨', onPress: onOpenAssistant },
             { id: 'statement', label: 'Extrato', icon: '📄', onPress: onOpenStatement },
-            { id: 'cards', label: 'Cartões', icon: '💳', onPress: onOpenCards },
-            { id: 'charge', label: 'Cobrar QR', icon: '📲', onPress: () => void handleChargeQr() },
-            { id: 'bank', label: 'Conectar Banco', icon: '🏛️', onPress: () => void handleConnectBank() },
-            { id: 'limits', label: 'Limites BACEN', icon: '🛡️', onPress: onOpenLimits },
-            { id: 'street', label: 'Modo Rua', icon: '📍', onPress: onOpenStreetMode, badge: 'Protegido' },
-            { id: 'kyc', label: 'Verificar KYC', icon: '🪪', onPress: onOpenKyc },
+            { id: 'limits', label: 'Limites', icon: '🛡️', onPress: onOpenLimits },
+            { id: 'bank', label: 'Conectar banco', icon: '🏛️', onPress: handleConnectBank },
           ].map((act) => (
             <TouchableOpacity
               key={act.id}
@@ -250,131 +238,80 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             >
               <View style={styles.quickActionCircle}>
                 <Text style={styles.quickActionIcon}>{act.icon}</Text>
-                {act.badge && (
-                  <View style={styles.actionBadge}>
-                    <Text style={styles.actionBadgeText}>{act.badge}</Text>
-                  </View>
-                )}
               </View>
               <Text style={styles.quickActionLabel}>{act.label}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
 
-        {/* Banner de Verificação KYC (se pendente) */}
-        {!isKycVerified && (
-          <TouchableOpacity
-            style={styles.kycBanner}
-            onPress={onOpenKyc}
-            activeOpacity={0.8}
-          >
-            <View style={styles.kycBannerLeft}>
-              <Text style={styles.kycBannerIcon}>🛡️</Text>
-              <View>
-                <Text style={styles.kycBannerTitle}>
-                  Verificação de Identidade Nível Bancário
-                </Text>
-                <Text style={styles.kycBannerSubtitle}>
-                  Valide seu documento e faça a leitura facial para liberar PIX ilimitado.
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.kycBannerArrow}>→</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* Card Caixinhas Nexo */}
-        <TouchableOpacity
-          style={styles.savingsCard}
-          onPress={onOpenSavingsBoxes}
-          activeOpacity={0.8}
-        >
-          <View style={styles.savingsCardLeft}>
-            <View style={styles.savingsIconContainer}>
-              <Text style={styles.savingsIcon}>📦</Text>
-            </View>
-            <View>
-              <View style={styles.savingsBadgeRow}>
-                <Text style={styles.savingsCardTitle}>Caixinhas Nexo</Text>
-                <View style={styles.savingsCdiPill}>
-                  <Text style={styles.savingsCdiPillText}>100% CDI</Text>
-                </View>
-              </View>
-              <Text style={styles.savingsCardSubtitle}>
-                R$ 1.290,57 guardados • Rendendo centavos diariamente
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.savingsCardArrow}>→</Text>
-        </TouchableOpacity>
-
-        {/* Seção Bancos Conectados */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Bancos Conectados (Open Finance)</Text>
-            <TouchableOpacity onPress={() => void handleConnectBank()}>
+            <Text style={styles.sectionTitle}>Contas conectadas</Text>
+            <TouchableOpacity onPress={handleConnectBank}>
               <Text style={styles.sectionActionText}>+ Adicionar</Text>
             </TouchableOpacity>
           </View>
 
-          {bankAccounts.length === 0 ? (
+          {accounts.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>
-                Nenhum banco comercial conectado no momento.
+                {overview
+                  ? 'Nenhuma conta conectada ainda.'
+                  : 'Carregando suas contas...'}
               </Text>
-              <TouchableOpacity
-                style={styles.connectButtonSmall}
-                onPress={() => void handleConnectBank()}
-              >
-                <Text style={styles.connectButtonText}>Conectar via Pluggy</Text>
-              </TouchableOpacity>
             </View>
           ) : (
-            bankAccounts.map((acc: BankAccountItem) => (
+            accounts.map((acc) => (
               <View key={acc.id} style={styles.bankCard}>
                 <View style={styles.bankCardHeader}>
-                  <Text style={styles.bankName}>{acc.name}</Text>
+                  <Text style={styles.bankName}>{acc.nickname}</Text>
                   <Text style={styles.bankBalance}>
                     {formatCurrency(acc.balance)}
                   </Text>
                 </View>
-                <Text style={styles.bankCoordinates}>{acc.coordinates}</Text>
+                <Text style={styles.bankCoordinates}>
+                  {acc.institutionName}
+                  {acc.consentStatus === 'AUTHORIZED'
+                    ? ''
+                    : ' • consentimento inativo, fora do saldo'}
+                </Text>
               </View>
             ))
           )}
         </View>
 
-        {/* Seção Extrato Recente */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Últimos Lançamentos</Text>
+            <Text style={styles.sectionTitle}>
+              Últimos lançamentos ({summary.count} no mês)
+            </Text>
             <TouchableOpacity onPress={onOpenStatement}>
-              <Text style={styles.sectionActionText}>Ver Todos →</Text>
+              <Text style={styles.sectionActionText}>Ver todos →</Text>
             </TouchableOpacity>
           </View>
 
-          {recentTransactions.length === 0 ? (
+          {transactions.length === 0 ? (
             <View style={styles.emptyCard}>
               <Text style={styles.emptyText}>
-                Nenhuma transação recente. Sua conta está 100% limpa.
+                {overview ? 'Nenhum lançamento registrado.' : 'Carregando lançamentos...'}
               </Text>
             </View>
           ) : (
-            recentTransactions.map((tx: TransactionItem) => (
+            transactions.slice(0, RECENT_TRANSACTIONS_COUNT).map((tx) => (
               <View key={tx.id} style={styles.txRow}>
-                <View>
-                  <Text style={styles.txDescription}>{tx.description}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.txDescription}>{tx.title}</Text>
                   <Text style={styles.txCategory}>
-                    {tx.category} • {tx.date}
+                    {tx.categoryLabel} • {formatDate(tx.dateIso)}
                   </Text>
                 </View>
                 <Text
                   style={[
                     styles.txAmount,
-                    tx.type === 'CREDIT' ? styles.txCredit : styles.txDebit,
+                    tx.type === 'INCOME' ? styles.txCredit : styles.txDebit,
                   ]}
                 >
-                  {tx.type === 'CREDIT' ? '+ ' : '- '}
+                  {tx.type === 'INCOME' ? '+ ' : '- '}
                   {formatCurrency(tx.amount)}
                 </Text>
               </View>

@@ -1,8 +1,11 @@
 /**
- * SecurityLimitsScreen.tsx — Central de Limites PIX e Segurança Bancária (Normativa BACEN)
+ * SecurityLimitsScreen.tsx: limites de transferência em vigor.
+ *
+ * Os valores vêm do servidor, que é quem aplica os limites. A tela não guarda
+ * nenhum valor próprio nem simula pedidos de aumento.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,46 +13,40 @@ import {
   StyleSheet,
   SafeAreaView,
   ScrollView,
-  Alert,
 } from 'react-native';
+import type { MobileTransferLimits, NexoBffApiDataSource } from '../../../data';
 
 interface SecurityLimitsScreenProps {
+  readonly bffClient: NexoBffApiDataSource;
   readonly onBack: () => void;
 }
 
+const formatCurrency = (val: number): string =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
+
 export const SecurityLimitsScreen: React.FC<SecurityLimitsScreenProps> = ({
+  bffClient,
   onBack,
 }) => {
-  const [daytimeLimit] = useState(10000);
-  const [nighttimeLimit] = useState(1000);
-  const [singleTransferLimit] = useState(5000);
-  const [isFaceIdEnabled] = useState(true);
+  const [limits, setLimits] = useState<MobileTransferLimits | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const formatCurrency = (val: number): string => {
-    return new Intl.NumberFormat('pt-BR', {
-      style: 'currency',
-      currency: 'BRL',
-    }).format(val);
-  };
+  useEffect(() => {
+    let isMounted = true;
+    void bffClient.fetchTransferLimits().then((result) => {
+      if (!isMounted) return;
+      if (result.isRight()) setLimits(result.value);
+      else setError(result.value.message);
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [bffClient]);
 
-  const handleRequestLimitChange = (type: string) => {
-    Alert.alert(
-      'Solicitar Ajuste de Limite',
-      `Para sua segurança e conforme a Resolução BCB nº 142/2021 do Banco Central, aumentos de limite PIX exigem prazo regulatório de 24 a 48 horas para análise pelo comitê antifraude.\n\nDeseja prosseguir com a solicitação para o ${type}?`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Confirmar Solicitação',
-          onPress: () => {
-            Alert.alert(
-              'Solicitação Protocolada',
-              `Protocolo BACEN-${Date.now().toString().slice(-8)} registrado. Você receberá uma notificação push quando a análise for concluída.`,
-            );
-          },
-        },
-      ],
-    );
-  };
+  const available =
+    limits && limits.spentTodayBrl !== null
+      ? Math.max(0, limits.dailyBrl - limits.spentTodayBrl)
+      : null;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -57,119 +54,83 @@ export const SecurityLimitsScreen: React.FC<SecurityLimitsScreenProps> = ({
         <TouchableOpacity onPress={onBack} style={styles.backButton}>
           <Text style={styles.backButtonText}>← Voltar</Text>
         </TouchableOpacity>
-        <Text style={styles.topBarTitle}>Limites e Segurança PIX</Text>
+        <Text style={styles.topBarTitle}>Limites de transferência</Text>
         <View style={{ width: 60 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {/* Badge Institucional BACEN */}
         <View style={styles.bacenBadgeCard}>
           <View style={styles.bacenBadgeHeader}>
             <Text style={styles.bacenShieldIcon}>🛡️</Text>
             <View style={{ flex: 1 }}>
-              <Text style={styles.bacenTitle}>Conformidade Regulatória BACEN</Text>
+              <Text style={styles.bacenTitle}>Limites aplicados no servidor</Text>
               <Text style={styles.bacenSubtitle}>
-                Resolução BCB nº 142/2021 • Parâmetros de mitigação de risco e proteção contra coação.
+                Toda transferência é conferida no servidor antes de ir ao Asaas. À
+                noite valem limites menores.
               </Text>
             </View>
           </View>
         </View>
 
-        {/* Limite Diurno */}
-        <View style={styles.limitCard}>
-          <View style={styles.limitHeader}>
-            <View>
-              <Text style={styles.limitTimeTag}>06:00 ÀS 20:00 (HORÁRIO COMERCIAL)</Text>
-              <Text style={styles.limitName}>Limite PIX Diurno</Text>
-            </View>
-            <Text style={styles.limitValue}>{formatCurrency(daytimeLimit)}</Text>
+        {!limits && (
+          <View style={styles.limitCard}>
+            <Text style={styles.limitDescription}>
+              {error ?? 'Consultando limites...'}
+            </Text>
           </View>
-          <Text style={styles.limitDescription}>
-            Teto diário acumulado disponível para transferências e pagamentos durante o dia.
-          </Text>
-          <TouchableOpacity
-            style={styles.adjustButton}
-            onPress={() => handleRequestLimitChange('Limite Diurno')}
-          >
-            <Text style={styles.adjustButtonText}>Ajustar Limite Diurno →</Text>
-          </TouchableOpacity>
-        </View>
+        )}
 
-        {/* Limite Noturno */}
-        <View style={styles.limitCard}>
-          <View style={styles.limitHeader}>
-            <View>
-              <Text style={styles.limitTimeTag}>20:00 ÀS 06:00 (PERÍODO NOTURNO)</Text>
-              <Text style={styles.limitName}>Limite PIX Noturno</Text>
+        {limits && (
+          <>
+            <View style={styles.limitCard}>
+              <View style={styles.limitHeader}>
+                <View>
+                  <Text style={styles.limitTimeTag}>VÁLIDO AGORA</Text>
+                  <Text style={styles.limitName}>Por transferência</Text>
+                </View>
+                <Text style={styles.limitValue}>
+                  {formatCurrency(limits.perTransferBrl)}
+                </Text>
+              </View>
+              <Text style={styles.limitDescription}>
+                Valor máximo de uma única transferência neste horário.
+              </Text>
             </View>
-            <Text style={styles.limitValue}>{formatCurrency(nighttimeLimit)}</Text>
-          </View>
-          <Text style={styles.limitDescription}>
-            Proteção obrigatória contra fraudes e golpes noturnos conforme determinação do Banco Central.
-          </Text>
-          <TouchableOpacity
-            style={styles.adjustButton}
-            onPress={() => handleRequestLimitChange('Limite Noturno')}
-          >
-            <Text style={styles.adjustButtonText}>Ajustar Limite Noturno →</Text>
-          </TouchableOpacity>
-        </View>
 
-        {/* Limite por Operação Unitária */}
-        <View style={styles.limitCard}>
-          <View style={styles.limitHeader}>
-            <View>
-              <Text style={styles.limitTimeTag}>TETO UNITÁRIO</Text>
-              <Text style={styles.limitName}>Por Transação Individual</Text>
+            <View style={styles.limitCard}>
+              <View style={styles.limitHeader}>
+                <View>
+                  <Text style={styles.limitTimeTag}>VÁLIDO AGORA</Text>
+                  <Text style={styles.limitName}>Total do dia</Text>
+                </View>
+                <Text style={styles.limitValue}>{formatCurrency(limits.dailyBrl)}</Text>
+              </View>
+              <Text style={styles.limitDescription}>
+                {limits.spentTodayBrl === null
+                  ? 'O servidor não conseguiu ler o total transferido hoje. Enquanto isso, novas transferências ficam bloqueadas.'
+                  : `Já transferido hoje: ${formatCurrency(limits.spentTodayBrl)}. Disponível: ${formatCurrency(available ?? 0)}.`}
+              </Text>
             </View>
-            <Text style={styles.limitValue}>{formatCurrency(singleTransferLimit)}</Text>
-          </View>
-          <Text style={styles.limitDescription}>
-            Valor máximo autorizado em uma única transferência sem validação em duplo fator.
-          </Text>
-        </View>
+          </>
+        )}
 
-        {/* Proteção Biométrica */}
         <View style={styles.securitySettingsCard}>
-          <Text style={styles.securitySettingsTitle}>CAMADAS DE PROTEÇÃO ATIVAS</Text>
-
+          <Text style={styles.securitySettingsTitle}>PROTEÇÕES ATIVAS</Text>
           <View style={styles.securityRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.securityName}>Face ID / Biometria Transacional</Text>
+              <Text style={styles.securityName}>Biometria em toda transferência</Text>
               <Text style={styles.securityDesc}>
-                Exige autenticação facial para autorizar cada envio de PIX.
+                O aplicativo pede biometria ou a senha do aparelho antes de enviar.
               </Text>
-            </View>
-            <View style={styles.statusActiveBadge}>
-              <Text style={styles.statusActiveText}>ATIVO</Text>
             </View>
           </View>
-
           <View style={styles.divider} />
-
           <View style={styles.securityRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.securityName}>Bloqueio Automático em Segundo Plano</Text>
+              <Text style={styles.securityName}>Bloqueio ao sair do aplicativo</Text>
               <Text style={styles.securityDesc}>
-                O aplicativo é bloqueado imediatamente ao minimizar ou trocar de janela.
+                Ao voltar do segundo plano, o aplicativo pede o desbloqueio de novo.
               </Text>
-            </View>
-            <View style={styles.statusActiveBadge}>
-              <Text style={styles.statusActiveText}>ATIVO</Text>
-            </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          <View style={styles.securityRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.securityName}>Anti-Fraude com Machine Learning</Text>
-              <Text style={styles.securityDesc}>
-                Análise em tempo real de padrões de pagamento e geolocalização.
-              </Text>
-            </View>
-            <View style={styles.statusActiveBadge}>
-              <Text style={styles.statusActiveText}>ATIVO</Text>
             </View>
           </View>
         </View>

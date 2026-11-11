@@ -1,12 +1,13 @@
 /**
- * AppLockScreen.tsx — Tela de Bloqueio Seguro Bancário (Padrão Nubank, Inter, C6, Santander, KeyClub)
+ * AppLockScreen.tsx: entrada e desbloqueio do aplicativo.
  *
- * Princípios de Design & Segurança:
- * 1. Zero Teclados Feios de PIN: Eliminado o teclado numérico 0-9.
- * 2. Biometria Pura Instantânea: Face ID ou Sensor Digital é acionado logo na abertura.
- * 3. Fallback Nativo do Sistema: Opção para desbloquear com a Senha do Próprio Aparelho (iOS / Android).
- * 4. Fallback por E-mail & Senha: Para quem prefere digitar as credenciais de sua conta bancária.
- * 5. Recuperação com Prova de Vida Facial (KYC): Caso o usuário esqueça a senha, exige selfie de segurança.
+ * Dois estados, ambos com verificação real:
+ * 1. Sem sessão no aparelho: login com e-mail e senha, validado pelo Firebase Auth.
+ * 2. Com sessão: desbloqueio por biometria (ou senha do aparelho). Quem preferir
+ *    digitar a senha da conta passa pela mesma validação do Firebase, e a senha
+ *    precisa ser da conta que está neste aparelho.
+ *
+ * Recuperação de senha: e-mail de redefinição enviado pelo Firebase.
  */
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
@@ -21,34 +22,34 @@ import {
   TextInput,
 } from 'react-native';
 import {
+  type AuthSession,
+  type AuthSessionService,
   BiometricSecurityService,
   type BiometricCapability,
 } from '../../../core';
 
 interface AppLockScreenProps {
-  readonly userName: string;
-  readonly onUnlockSuccess: () => void;
-  readonly onLogout?: () => void;
+  readonly authService: AuthSessionService;
+  /** Sessão guardada no aparelho. `null` exige login com e-mail e senha. */
+  readonly session: AuthSession | null;
+  readonly onUnlockSuccess: (session: AuthSession) => void;
+  readonly onSignOut: () => void;
 }
 
 export const AppLockScreen: React.FC<AppLockScreenProps> = ({
-  userName,
+  authService,
+  session,
   onUnlockSuccess,
-  onLogout,
+  onSignOut,
 }) => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<BiometricCapability | null>(null);
   const [isBiometricPending, setIsBiometricPending] = useState(false);
   const [showPasswordLogin, setShowPasswordLogin] = useState(false);
-  const [showKycRecovery, setShowKycRecovery] = useState(false);
 
-  // Campos para login com e-mail/senha alternativo
-  const [loginEmail, setLoginEmail] = useState('');
+  const [loginEmail, setLoginEmail] = useState(session?.email ?? '');
   const [loginPassword, setLoginPassword] = useState('');
   const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
-
-  // Prova de vida para recuperação
-  const [isCapturingSelfie, setIsCapturingSelfie] = useState(false);
 
   const biometricService = React.useMemo(
     () => new BiometricSecurityService(),
@@ -56,224 +57,212 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
   );
 
   const isMountedRef = useRef(true);
+  const pendingRef = useRef(false);
 
   const triggerBiometricUnlock = useCallback(
-    async (options?: { allowDevicePasscode?: boolean }) => {
-      if (isBiometricPending) return;
+    async (allowDevicePasscode: boolean) => {
+      if (!session || pendingRef.current) return;
+      pendingRef.current = true;
       setIsBiometricPending(true);
       setErrorMessage(null);
 
       const result = await biometricService.authenticateAppUnlock({
-        allowDevicePasscode: options?.allowDevicePasscode ?? false,
+        allowDevicePasscode,
       });
 
+      pendingRef.current = false;
       if (!isMountedRef.current) return;
       setIsBiometricPending(false);
 
       if (result.isRight() && result.value) {
-        onUnlockSuccess();
+        onUnlockSuccess(session);
       } else if (result.isLeft()) {
         setErrorMessage(result.value.message);
       }
     },
-    [biometricService, isBiometricPending, onUnlockSuccess],
+    [biometricService, onUnlockSuccess, session],
   );
 
-  // Ao montar, dispara o Face ID ou Sensor Biométrico automaticamente
+  // Com sessão no aparelho, pede a biometria assim que a tela abre.
   useEffect(() => {
     isMountedRef.current = true;
-    let timer: NodeJS.Timeout | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     void biometricService.getCapabilities().then((cap) => {
       if (!isMountedRef.current) return;
       setCapabilities(cap);
-
-      timer = setTimeout(() => {
-        if (isMountedRef.current) {
-          void triggerBiometricUnlock({ allowDevicePasscode: false });
-        }
-      }, 150);
+      if (session) {
+        timer = setTimeout(() => {
+          if (isMountedRef.current) void triggerBiometricUnlock(false);
+        }, 150);
+      }
     });
 
     return () => {
       isMountedRef.current = false;
       if (timer) clearTimeout(timer);
     };
-  }, [biometricService, triggerBiometricUnlock]);
+    // Roda uma vez por montagem: a tela é remontada a cada bloqueio.
+  }, []);
 
-  const handlePasswordLoginSubmit = () => {
-    if (!loginPassword.trim()) {
-      setErrorMessage('Digite sua senha para prosseguir.');
+  const handlePasswordLoginSubmit = async () => {
+    if (isSubmittingLogin) return;
+    setErrorMessage(null);
+    setIsSubmittingLogin(true);
+
+    const expectedUid = session?.uid ?? null;
+    const result = await authService.signIn(loginEmail, loginPassword);
+
+    if (!isMountedRef.current) return;
+    setIsSubmittingLogin(false);
+    setLoginPassword('');
+
+    if (result.isLeft()) {
+      setErrorMessage(result.value.message);
       return;
     }
-    setIsSubmittingLogin(true);
-    // Simula validação com delay bancário suave
-    setTimeout(() => {
-      setIsSubmittingLogin(false);
-      onUnlockSuccess();
-    }, 600);
+    // Desbloqueio por senha só vale para a conta que já está neste aparelho.
+    if (expectedUid && result.value.uid !== expectedUid) {
+      await authService.signOut();
+      onSignOut();
+      return;
+    }
+    onUnlockSuccess(result.value);
   };
 
-  const handleStartKycRecovery = () => {
-    setIsCapturingSelfie(true);
-    setTimeout(() => {
-      setIsCapturingSelfie(false);
-      setShowKycRecovery(false);
-      Alert.alert(
-        'Validação Facial Concluída',
-        'Sua identidade facial foi confirmada com sucesso. Um link seguro para redefinição de senha foi enviado ao seu e-mail cadastrado.',
-        [{ text: 'Entendi' }],
-      );
-    }, 2000);
-  };
-
-  const biometricLabel = capabilities?.shortLabel ?? 'Face ID';
-  const biometricIcon = capabilities?.icon ?? '👤';
-
-  // =========================================================================
-  // MODO 1: RECUPERAÇÃO DE SENHA COM PROVA DE VIDA FACIAL KYC
-  // =========================================================================
-  if (showKycRecovery) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.contentBox}>
-          <View style={styles.brandBadge}>
-            <Text style={styles.brandBadgeText}>SEGURANÇA BANCÁRIA</Text>
-          </View>
-          <h2 style={styles.greetingTitle}>Recuperação de Acesso</h2>
-          <p style={styles.subtitle}>
-            Para proteger seu patrimônio, o reset de senha exige reconhecimento facial com prova de vivacidade.
-          </p>
-
-          <View style={styles.cameraBox}>
-            <Text style={styles.cameraFrameIcon}>📷</Text>
-            {isCapturingSelfie ? (
-              <View style={styles.loadingOverlay}>
-                <ActivityIndicator size="large" color="#ff5500" />
-                <Text style={styles.loadingText}>Analisando biometria facial...</Text>
-              </View>
-            ) : (
-              <Text style={styles.cameraInstruction}>
-                Posicione seu rosto dentro da moldura e olhe para a câmera
-              </Text>
-            )}
-          </View>
-
-          <TouchableOpacity
-            style={[styles.primaryButton, isCapturingSelfie && styles.buttonDisabled]}
-            onPress={handleStartKycRecovery}
-            disabled={isCapturingSelfie}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primaryButtonText}>
-              {isCapturingSelfie ? 'Validando...' : 'Iniciar Reconhecimento Facial'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => setShowKycRecovery(false)}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.secondaryButtonText}>Voltar</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+  const handleForgotPassword = async () => {
+    const result = await authService.sendPasswordReset(loginEmail);
+    if (result.isLeft()) {
+      setErrorMessage(result.value.message);
+      return;
+    }
+    Alert.alert(
+      'Verifique seu e-mail',
+      'Se houver uma conta com esse e-mail, enviamos um link para redefinir a senha.',
     );
-  }
+  };
+
+  const handleUseAnotherAccount = () => {
+    Alert.alert(
+      'Sair desta conta',
+      'A sessão deste aparelho será encerrada e será preciso entrar com e-mail e senha.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Sair', style: 'destructive', onPress: onSignOut },
+      ],
+    );
+  };
+
+  const biometricLabel = capabilities?.shortLabel ?? 'biometria';
+  const biometricIcon = capabilities?.icon ?? '🔒';
 
   // =========================================================================
-  // MODO 2: ENTRAR COM E-MAIL E SENHA
+  // LOGIN COM E-MAIL E SENHA (sem sessão, ou por escolha do usuário)
   // =========================================================================
-  if (showPasswordLogin) {
+  if (!session || showPasswordLogin) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.contentBox}>
           <View style={styles.brandBadge}>
-            <Text style={styles.brandBadgeText}>NEXO BANK</Text>
+            <Text style={styles.brandBadgeText}>NEXO FINANCE</Text>
           </View>
-          <Text style={styles.greetingTitle}>Entrar com Senha</Text>
-          <Text style={styles.subtitle}>Digite as credenciais da sua conta</Text>
+          <Text style={styles.greetingTitle}>
+            {session ? 'Entrar com senha' : 'Acesse sua conta'}
+          </Text>
+          <Text style={styles.subtitle}>
+            {authService.isConfigured
+              ? 'Use o e-mail e a senha da sua conta Nexo'
+              : 'Aplicativo sem configuração de autenticação'}
+          </Text>
 
           <View style={styles.formCard}>
-            <Text style={styles.inputLabel}>E-MAIL CADASTRADO</Text>
+            <Text style={styles.inputLabel}>E-MAIL</Text>
             <TextInput
               style={styles.textInput}
-              placeholder="seu.email@eximiatech.com.br"
+              placeholder="voce@exemplo.com"
               placeholderTextColor="#6b7280"
               keyboardType="email-address"
               autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="username"
+              editable={!session}
               value={loginEmail}
               onChangeText={setLoginEmail}
             />
 
-            <Text style={[styles.inputLabel, { marginTop: 16 }]}>SENHA BANCÁRIA</Text>
+            <Text style={[styles.inputLabel, { marginTop: 16 }]}>SENHA</Text>
             <TextInput
               style={styles.textInput}
               placeholder="Digite sua senha"
               placeholderTextColor="#6b7280"
               secureTextEntry
+              textContentType="password"
               value={loginPassword}
               onChangeText={setLoginPassword}
+              onSubmitEditing={() => void handlePasswordLoginSubmit()}
             />
 
             {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
 
             <TouchableOpacity
-              style={[styles.primaryButton, { marginTop: 24 }]}
-              onPress={handlePasswordLoginSubmit}
+              style={[
+                styles.primaryButton,
+                { marginTop: 24 },
+                isSubmittingLogin && styles.buttonDisabled,
+              ]}
+              onPress={() => void handlePasswordLoginSubmit()}
               disabled={isSubmittingLogin}
               activeOpacity={0.8}
             >
               {isSubmittingLogin ? (
                 <ActivityIndicator color="#ffffff" />
               ) : (
-                <Text style={styles.primaryButtonText}>Entrar no Banco</Text>
+                <Text style={styles.primaryButtonText}>Entrar</Text>
               )}
             </TouchableOpacity>
           </View>
 
           <TouchableOpacity
             style={styles.textLink}
-            onPress={() => setShowKycRecovery(true)}
+            onPress={() => void handleForgotPassword()}
             activeOpacity={0.7}
           >
-            <Text style={styles.textLinkLabel}>Esqueci minha senha →</Text>
+            <Text style={styles.textLinkLabel}>Esqueci minha senha</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={() => {
-              setShowPasswordLogin(false);
-              setErrorMessage(null);
-            }}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.secondaryButtonText}>Voltar para Biometria</Text>
-          </TouchableOpacity>
+          {session && (
+            <TouchableOpacity
+              style={styles.secondaryButton}
+              onPress={() => {
+                setShowPasswordLogin(false);
+                setErrorMessage(null);
+              }}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.secondaryButtonText}>Voltar para a biometria</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </SafeAreaView>
     );
   }
 
   // =========================================================================
-  // MODO PRINCIPAL: BIOMETRIA PURA (PADRÃO NUBANK / INTER / C6)
+  // DESBLOQUEIO POR BIOMETRIA (sessão já existe no aparelho)
   // =========================================================================
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.contentBox}>
-        {/* Marca Nexo */}
         <View style={styles.brandBadge}>
-          <Text style={styles.brandBadgeText}>NEXO BANK</Text>
+          <Text style={styles.brandBadgeText}>NEXO FINANCE</Text>
         </View>
 
-        <Text style={styles.greetingTitle}>Olá, {userName}</Text>
-        <Text style={styles.subtitle}>Conta protegida por segurança bancária</Text>
+        <Text style={styles.greetingTitle}>Olá, {session.displayName}</Text>
+        <Text style={styles.subtitle}>{session.email}</Text>
 
-        {/* Círculo com Ícone Grande de Biometria */}
         <TouchableOpacity
           style={styles.biometricCircle}
-          onPress={() => void triggerBiometricUnlock({ allowDevicePasscode: false })}
+          onPress={() => void triggerBiometricUnlock(false)}
           activeOpacity={0.85}
         >
           <Text style={styles.biometricIcon}>{biometricIcon}</Text>
@@ -294,12 +283,10 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
 
         {errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
 
-        {/* Botões de Acesso Rápido Sem Teclado Numérico */}
         <View style={styles.actionButtonGroup}>
-          {/* Botão Primário: Face ID / Biometria */}
           <TouchableOpacity
             style={styles.primaryButton}
-            onPress={() => void triggerBiometricUnlock({ allowDevicePasscode: false })}
+            onPress={() => void triggerBiometricUnlock(false)}
             activeOpacity={0.8}
             disabled={isBiometricPending}
           >
@@ -307,17 +294,15 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
             <Text style={styles.primaryButtonText}>Acessar com {biometricLabel}</Text>
           </TouchableOpacity>
 
-          {/* Botão Secundário: Senha do Celular (Nativa do iOS/Android) */}
           <TouchableOpacity
             style={styles.devicePasscodeButton}
-            onPress={() => void triggerBiometricUnlock({ allowDevicePasscode: true })}
+            onPress={() => void triggerBiometricUnlock(true)}
             activeOpacity={0.8}
           >
             <Text style={styles.devicePasscodeIcon}>📱</Text>
-            <Text style={styles.devicePasscodeText}>Usar Senha do Aparelho</Text>
+            <Text style={styles.devicePasscodeText}>Usar senha do aparelho</Text>
           </TouchableOpacity>
 
-          {/* Botão Terciário: Entrar com E-mail e Senha */}
           <TouchableOpacity
             style={styles.emailPasswordButton}
             onPress={() => {
@@ -326,23 +311,16 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
             }}
             activeOpacity={0.7}
           >
-            <Text style={styles.emailPasswordText}>Entrar com E-mail e Senha</Text>
+            <Text style={styles.emailPasswordText}>Entrar com a senha da conta</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Rodapé: Troca de Usuário / Sair */}
         <TouchableOpacity
           style={styles.footerLink}
-          onPress={() => {
-            if (onLogout) {
-              onLogout();
-            } else {
-              setShowPasswordLogin(true);
-            }
-          }}
+          onPress={handleUseAnotherAccount}
           activeOpacity={0.7}
         >
-          <Text style={styles.footerLinkText}>Acessar outra conta Nexo</Text>
+          <Text style={styles.footerLinkText}>Acessar outra conta</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>

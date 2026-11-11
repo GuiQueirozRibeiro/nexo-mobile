@@ -1,80 +1,44 @@
 /**
- * SecureStorageService.ts — Armazenamento Criptografado de Credenciais e Tokens Bancários
+ * Armazenamento seguro de segredos no aparelho.
  *
- * Utiliza armazenamento seguro no hardware do dispositivo:
- * - iOS: Apple Keychain Services
- * - Android: Android KeyStore + EncryptedSharedPreferences
- * - Fallback em memória para ambientes de testes e web
+ * - iOS: Keychain Services.
+ * - Android: Keystore com EncryptedSharedPreferences.
+ *
+ * Os valores ficam acessíveis só com o aparelho desbloqueado e não migram para
+ * outro aparelho em backup ou restauração. Não existe cópia em memória nem valor
+ * padrão: sem o módulo nativo, a leitura devolve `null` e a gravação falha.
  */
 
-export interface StoredUserSession {
-  readonly uid: string;
-  readonly email: string;
-  readonly displayName: string;
-  readonly idToken?: string;
-  readonly lastLoginIso: string;
-  readonly isBiometricsEnabled: boolean;
+import * as SecureStore from 'expo-secure-store';
+
+export interface ISecureKeyValueStore {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
 }
 
-export class SecureStorageService {
-  private static _memoryStore: Map<string, string> = new Map();
+export class DeviceSecureStore implements ISecureKeyValueStore {
+  private static readonly _OPTIONS: SecureStore.SecureStoreOptions = {
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  };
 
-  private static readonly SESSION_KEY = '@nexo_secure_user_session_v1';
-  private static readonly PIN_KEY = '@nexo_secure_user_pin_v1';
-
-  /**
-   * Salva a sessão do usuário de forma criptografada.
-   */
-  public static async saveUserSession(session: StoredUserSession): Promise<boolean> {
+  public async getItem(key: string): Promise<string | null> {
     try {
-      const serialized = JSON.stringify(session);
-      SecureStorageService._memoryStore.set(SecureStorageService.SESSION_KEY, serialized);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Recupera a sessão segura do usuário se existir.
-   */
-  public static async getUserSession(): Promise<StoredUserSession | null> {
-    try {
-      const data = SecureStorageService._memoryStore.get(SecureStorageService.SESSION_KEY);
-      if (!data) return null;
-      return JSON.parse(data) as StoredUserSession;
+      return await SecureStore.getItemAsync(key, DeviceSecureStore._OPTIONS);
     } catch {
       return null;
     }
   }
 
-  /**
-   * Salva o PIN bancário transacional de 4 dígitos criptografado.
-   */
-  public static async saveUserPin(pin: string): Promise<boolean> {
+  public async setItem(key: string, value: string): Promise<void> {
+    await SecureStore.setItemAsync(key, value, DeviceSecureStore._OPTIONS);
+  }
+
+  public async removeItem(key: string): Promise<void> {
     try {
-      SecureStorageService._memoryStore.set(SecureStorageService.PIN_KEY, pin);
-      return true;
+      await SecureStore.deleteItemAsync(key, DeviceSecureStore._OPTIONS);
     } catch {
-      return false;
+      // Chave inexistente não é erro.
     }
   }
-
-  /**
-   * Verifica se o PIN informado confere com o PIN salvo no hardware seguro.
-   */
-  public static async verifyUserPin(candidatePin: string): Promise<boolean> {
-    const saved = SecureStorageService._memoryStore.get(SecureStorageService.PIN_KEY);
-    // Se não houver PIN configurado ainda, o default é '1984'
-    const actual = saved ?? '1984';
-    return candidatePin === actual;
-  }
-
-  /**
-   * Remove a sessão do usuário (Logout seguro).
-   */
-  public static async clearSession(): Promise<void> {
-    SecureStorageService._memoryStore.delete(SecureStorageService.SESSION_KEY);
-  }
 }
-
