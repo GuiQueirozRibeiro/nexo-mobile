@@ -17,12 +17,15 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native';
-import type { MobileOverview } from '../../../data';
+import type { MobileAlert, MobileOverview } from '../../../data';
 
 interface DashboardScreenProps {
   readonly userName: string;
   readonly assistantName: string;
   readonly overview: MobileOverview | null;
+  /** Alertas calculados no servidor. Lista vazia quando não há nada a avisar. */
+  readonly alerts: readonly MobileAlert[];
+  readonly onOpenAlert: (alert: MobileAlert) => void;
   /** Saldo da conta Nexo no Asaas. `null` quando o usuário não é titular ou a leitura falhou. */
   readonly nexoBalance: number | null;
   readonly loadError: string | null;
@@ -43,6 +46,8 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   userName,
   assistantName,
   overview,
+  alerts,
+  onOpenAlert,
   nexoBalance,
   loadError,
   isRefreshing,
@@ -243,6 +248,36 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             </TouchableOpacity>
           ))}
         </ScrollView>
+
+        {alerts.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>
+                {assistantName} encontrou {alerts.length}{' '}
+                {alerts.length === 1 ? 'ponto de atenção' : 'pontos de atenção'}
+              </Text>
+            </View>
+            {alerts.map((alert) => (
+              <TouchableOpacity
+                key={alert.id}
+                style={styles.kycBanner}
+                onPress={() => onOpenAlert(alert)}
+                activeOpacity={0.8}
+              >
+                <View style={styles.kycBannerLeft}>
+                  <Text style={styles.kycBannerIcon}>
+                    {alert.severity === 'CRITICAL' ? '🚨' : '⚠️'}
+                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.kycBannerTitle}>{alert.title}</Text>
+                    <Text style={styles.kycBannerSubtitle}>{alert.message}</Text>
+                  </View>
+                </View>
+                <Text style={styles.kycBannerArrow}>→</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
 
         <View style={styles.section}>
           <View style={styles.sectionHeader}>

@@ -23,11 +23,11 @@ import {
   type AuthSession,
   AuthSessionService,
   DeviceSecureStore,
-  type ParsedPixQrCode,
 } from './src/core';
 import {
   AssistantChatDataSource,
   type AssistantPixAction,
+  type MobileAlert,
   type MobileOverview,
   NexoBffApiDataSource,
   type StreamingFetch,
@@ -35,6 +35,10 @@ import {
 import { AppLockScreen } from './src/presentation/mobile/screens/AppLockScreen';
 import { AssistantScreen } from './src/presentation/mobile/screens/AssistantScreen';
 import { DashboardScreen } from './src/presentation/mobile/screens/DashboardScreen';
+import {
+  PayCodeScreen,
+  type PayCodeTarget,
+} from './src/presentation/mobile/screens/PayCodeScreen';
 import { PixQrScannerScreen } from './src/presentation/mobile/screens/PixQrScannerScreen';
 import {
   type PixTransferPrefill,
@@ -60,12 +64,13 @@ const assistantChat = new AssistantChatDataSource(
 );
 
 const ASSISTANT_NAME =
-  process.env.EXPO_PUBLIC_ASSISTANT_NAME?.trim() || 'Assistente Nexo';
+  process.env.EXPO_PUBLIC_ASSISTANT_NAME?.trim() || 'Tino';
 
 type ActiveScreen =
   | 'DASHBOARD'
   | 'PIX_TRANSFER'
   | 'PIX_QR_SCANNER'
+  | 'PAY_CODE'
   | 'SECURITY_LIMITS'
   | 'STATEMENT'
   | 'ASSISTANT';
@@ -76,6 +81,9 @@ export default function App() {
   const [isLocked, setIsLocked] = useState(true);
   const [currentScreen, setCurrentScreen] = useState<ActiveScreen>('DASHBOARD');
   const [pixPrefill, setPixPrefill] = useState<PixTransferPrefill | undefined>();
+  const [payTarget, setPayTarget] = useState<PayCodeTarget | null>(null);
+  const [assistantQuestion, setAssistantQuestion] = useState<string | undefined>();
+  const [alerts, setAlerts] = useState<readonly MobileAlert[]>([]);
 
   const [overview, setOverview] = useState<MobileOverview | null>(null);
   const [nexoBalance, setNexoBalance] = useState<number | null>(null);
@@ -118,10 +126,13 @@ export default function App() {
 
   const refreshData = useCallback(async () => {
     setIsRefreshing(true);
-    const [overviewResult, balanceResult] = await Promise.all([
+    const [overviewResult, balanceResult, alertsResult] = await Promise.all([
       bffClient.fetchOverview(),
       bffClient.fetchAsaasBalance(),
+      bffClient.fetchAlerts(),
     ]);
+    // Falha ao buscar alertas não vira alerta falso: a lista só fica vazia.
+    setAlerts(alertsResult.isRight() ? alertsResult.value : []);
 
     if (overviewResult.isRight()) {
       setOverview(overviewResult.value);
@@ -147,34 +158,32 @@ export default function App() {
     void authService.signOut();
     setSession(null);
     setOverview(null);
+    setAlerts([]);
     setNexoBalance(null);
     setLoadError(null);
     setPixPrefill(undefined);
+    setPayTarget(null);
+    setAssistantQuestion(undefined);
     setCurrentScreen('DASHBOARD');
     setIsLocked(true);
   }, []);
 
   const goToDashboard = useCallback(() => {
     setPixPrefill(undefined);
+    setPayTarget(null);
+    setAssistantQuestion(undefined);
     setCurrentScreen('DASHBOARD');
+  }, []);
+
+  const openPayCode = useCallback((target: PayCodeTarget) => {
+    setPayTarget(target);
+    setCurrentScreen('PAY_CODE');
   }, []);
 
   const openTransfer = useCallback((prefill?: PixTransferPrefill) => {
     setPixPrefill(prefill);
     setCurrentScreen('PIX_TRANSFER');
   }, []);
-
-  const handlePixDecoded = useCallback(
-    (parsed: ParsedPixQrCode) => {
-      if (!parsed.pixKey) return;
-      openTransfer({
-        pixKey: parsed.pixKey,
-        amount: parsed.amount,
-        recipientName: parsed.merchantName,
-      });
-    },
-    [openTransfer],
-  );
 
   const handleAssistantPix = useCallback(
     (action: AssistantPixAction) => {
@@ -234,6 +243,11 @@ export default function App() {
           userName={session.displayName}
           assistantName={ASSISTANT_NAME}
           overview={overview}
+          alerts={alerts}
+          onOpenAlert={(alert) => {
+            setAssistantQuestion(alert.followUpQuestion);
+            setCurrentScreen('ASSISTANT');
+          }}
           nexoBalance={nexoBalance}
           loadError={loadError}
           isRefreshing={isRefreshing}
@@ -259,7 +273,21 @@ export default function App() {
       )}
 
       {currentScreen === 'PIX_QR_SCANNER' && (
-        <PixQrScannerScreen onBack={goToDashboard} onPixDecoded={handlePixDecoded} />
+        <PixQrScannerScreen
+          onBack={goToDashboard}
+          onPixKey={(pixKey) => openTransfer({ pixKey })}
+          onPayPixQr={(payload) => openPayCode({ kind: 'PIX_QR', payload })}
+          onPayBoleto={(digitableLine) => openPayCode({ kind: 'BILL', digitableLine })}
+        />
+      )}
+
+      {currentScreen === 'PAY_CODE' && payTarget && (
+        <PayCodeScreen
+          bffClient={bffClient}
+          target={payTarget}
+          onBack={goToDashboard}
+          onPaid={() => void refreshData()}
+        />
       )}
 
       {currentScreen === 'SECURITY_LIMITS' && (
@@ -274,6 +302,7 @@ export default function App() {
         <AssistantScreen
           assistantName={ASSISTANT_NAME}
           chat={assistantChat}
+          initialQuestion={assistantQuestion}
           onBack={goToDashboard}
           onReviewPix={handleAssistantPix}
         />

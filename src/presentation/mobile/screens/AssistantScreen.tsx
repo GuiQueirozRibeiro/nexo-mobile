@@ -39,6 +39,8 @@ interface ChatItem {
 interface AssistantScreenProps {
   readonly assistantName: string;
   readonly chat: AssistantChatDataSource;
+  /** Pergunta enviada automaticamente ao abrir (por exemplo, vinda de um alerta). */
+  readonly initialQuestion?: string;
   readonly onBack: () => void;
   readonly onReviewPix: (action: AssistantPixAction) => void;
 }
@@ -71,6 +73,7 @@ const formatCurrency = (value: number): string =>
 export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   assistantName,
   chat,
+  initialQuestion,
   onBack,
   onReviewPix,
 }) => {
@@ -183,6 +186,16 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
     setStatusText(null);
     setIsStreaming(false);
   };
+
+  // Vindo de um alerta: envia a pergunta uma única vez ao abrir.
+  const sentInitialRef = useRef(false);
+  useEffect(() => {
+    if (initialQuestion && !sentInitialRef.current) {
+      sentInitialRef.current = true;
+      void handleSend(initialQuestion);
+    }
+    // `handleSend` muda a cada render; a trava acima garante o envio único.
+  });
 
   return (
     <SafeAreaView style={styles.container}>

@@ -21,7 +21,6 @@ import {
   Alert,
   Linking,
   Platform,
-  Share,
 } from 'react-native';
 import {
   type BarcodeScanningResult,
@@ -32,14 +31,17 @@ import {
   BRAZILIAN_BANKS,
   BoletoParserService,
   type ParsedBoleto,
-  type ParsedPixQrCode,
   PixEmvParserService,
 } from '../../../core';
 
 interface PixQrScannerScreenProps {
   readonly onBack: () => void;
-  /** Chamado com um QR estático ou uma chave válida, prontos para a tela de transferência. */
-  readonly onPixDecoded: (parsed: ParsedPixQrCode) => void;
+  /** Chave PIX digitada ou colada: segue para a tela de transferência. */
+  readonly onPixKey: (pixKey: string) => void;
+  /** QR Code PIX válido (estático ou dinâmico): segue para a tela de pagamento. */
+  readonly onPayPixQr: (payload: string) => void;
+  /** Boleto com dígitos conferidos: segue para a tela de pagamento. */
+  readonly onPayBoleto: (digitableLine: string) => void;
 }
 
 type ScannerTab = 'QR_SCAN' | 'BOLETO' | 'PASTE';
@@ -59,13 +61,14 @@ function bankNameFor(code: string | null): string | null {
 
 export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
   onBack,
-  onPixDecoded,
+  onPixKey,
+  onPayPixQr,
+  onPayBoleto,
 }) => {
   const [activeTab, setActiveTab] = useState<ScannerTab>('QR_SCAN');
   const [pastedCode, setPastedCode] = useState('');
   const [boletoDigits, setBoletoDigits] = useState('');
   const [boleto, setBoleto] = useState<ParsedBoleto | null>(null);
-  const [dynamicQr, setDynamicQr] = useState<ParsedPixQrCode | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
 
   // Trava para a câmera não disparar várias leituras do mesmo código.
@@ -84,7 +87,6 @@ export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
   const switchTab = (tab: ScannerTab) => {
     setActiveTab(tab);
     setBoleto(null);
-    setDynamicQr(null);
     unlockScan();
   };
 
@@ -96,11 +98,12 @@ export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
       ]);
       return;
     }
-    if (parsed.kind === 'DYNAMIC_QR') {
-      setDynamicQr(parsed);
+    if (parsed.kind === 'RAW_KEY') {
+      onPixKey(parsed.pixKey ?? code.trim());
       return;
     }
-    onPixDecoded(parsed);
+    // O CRC já foi conferido aqui; recebedor e valor reais vêm do servidor.
+    onPayPixQr(parsed.rawPayload);
   };
 
   const handleBoletoCode = (code: string) => {
@@ -227,39 +230,7 @@ export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {activeTab === 'QR_SCAN' && !dynamicQr && renderCamera('QR')}
-
-        {dynamicQr && (
-          <View style={styles.boletoCard}>
-            <Text style={styles.sectionHeader}>QR CODE DINÂMICO</Text>
-            {dynamicQr.merchantName && (
-              <Text style={styles.sectionSub}>Recebedor: {dynamicQr.merchantName}</Text>
-            )}
-            {dynamicQr.merchantCity && (
-              <Text style={styles.sectionSub}>Cidade: {dynamicQr.merchantCity}</Text>
-            )}
-            {dynamicQr.amount !== undefined && (
-              <Text style={styles.sectionSub}>
-                Valor: {formatCurrency(dynamicQr.amount)}
-              </Text>
-            )}
-            <Text style={styles.sectionSub}>
-              O código é válido, mas o pagamento de QR dinâmico (cobrança com
-              vencimento ou valor definido pelo recebedor) ainda não está habilitado
-              no aplicativo. Nada foi pago.
-            </Text>
-            <TouchableOpacity
-              style={styles.primaryButton}
-              onPress={() => {
-                setDynamicQr(null);
-                unlockScan();
-              }}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.primaryButtonText}>Ler outro código</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+        {activeTab === 'QR_SCAN' && renderCamera('QR')}
 
         {activeTab === 'BOLETO' && !boleto && (
           <>
@@ -315,15 +286,15 @@ export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
               Linha digitável: {boleto.digitableLine}
             </Text>
             <Text style={styles.sectionSub}>
-              Os dígitos verificadores conferem. O pagamento de boletos pelo
-              aplicativo ainda não está habilitado. Nada foi pago.
+              Os dígitos verificadores conferem. Na próxima tela o valor do dia e o
+              beneficiário são consultados antes de qualquer pagamento.
             </Text>
             <TouchableOpacity
               style={styles.primaryButton}
-              onPress={() => void Share.share({ message: boleto.digitableLine })}
+              onPress={() => onPayBoleto(boleto.digitableLine)}
               activeOpacity={0.8}
             >
-              <Text style={styles.primaryButtonText}>Compartilhar linha digitável</Text>
+              <Text style={styles.primaryButtonText}>Continuar para o pagamento</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.simulateScanButton}
@@ -339,11 +310,11 @@ export const PixQrScannerScreen: React.FC<PixQrScannerScreenProps> = ({
           </View>
         )}
 
-        {activeTab === 'PASTE' && !dynamicQr && (
+        {activeTab === 'PASTE' && (
           <View style={styles.pasteCard}>
             <Text style={styles.sectionHeader}>PIX COPIA E COLA</Text>
             <Text style={styles.sectionSub}>
-              Cole o código completo, que começa com 000201.
+              Cole o código completo, que começa com 000201, ou uma chave PIX.
             </Text>
             <TextInput
               style={styles.pasteInput}

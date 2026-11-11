@@ -58,6 +58,50 @@ export interface MobileTransferLimits {
   readonly spentTodayBrl: number | null;
 }
 
+export interface MobileAlert {
+  readonly id: string;
+  readonly kind: string;
+  readonly severity: 'WARNING' | 'CRITICAL';
+  readonly title: string;
+  readonly message: string;
+  readonly followUpQuestion: string;
+}
+
+/** Dados reais de um QR Code PIX, consultados no gateway. */
+export interface MobileDecodedQr {
+  readonly totalValue: number;
+  readonly canBePaid: boolean;
+  readonly cannotBePaidReason: string | null;
+  readonly canBePaidWithDifferentValue: boolean;
+  readonly pixKey: string | null;
+  readonly receiverName: string | null;
+  readonly receiverInstitution: string | null;
+  readonly receiverDocument: string | null;
+  readonly dueDate: string | null;
+  readonly description: string | null;
+}
+
+/** Dados reais de um boleto, consultados no gateway. */
+export interface MobileBillSimulation {
+  readonly value: number;
+  readonly originalValue: number | null;
+  readonly dueDate: string | null;
+  readonly beneficiaryName: string | null;
+  readonly companyName: string | null;
+  readonly isOverdue: boolean;
+  readonly allowChangeValue: boolean;
+  readonly minValue: number | null;
+  readonly maxValue: number | null;
+  readonly fee: number;
+}
+
+export interface MobilePaymentResult {
+  readonly paymentId: string;
+  readonly status: string;
+  readonly endToEndId: string | null;
+  readonly receiptUrl: string | null;
+}
+
 export interface MobilePixQrResponse {
   readonly id: string;
   readonly copyPasteCode: string;
@@ -81,6 +125,16 @@ function str(source: Record<string, unknown>, key: string): string {
 function num(source: Record<string, unknown>, key: string): number {
   const value = source[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function optStr(source: Record<string, unknown>, key: string): string | null {
+  const value = source[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function optNum(source: Record<string, unknown>, key: string): number | null {
+  const value = source[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function parseTransactionType(raw: string): MobileOverviewTransaction['type'] {
@@ -251,7 +305,7 @@ export class NexoBffApiDataSource {
   public async executePixTransfer(params: {
     readonly amount: number;
     readonly pixKey: string;
-    readonly pixKeyType: PixKeyType;
+    readonly pixKeyType: PixKeyType | 'CNPJ';
     readonly description: string;
     /**
      * Identificador único do pedido, criado uma vez por transferência. Se o mesmo
@@ -278,5 +332,114 @@ export class NexoBffApiDataSource {
       endToEndId: hasStringField(raw, 'endToEndId') ? raw.endToEndId : null,
       receiptUrl: hasStringField(raw, 'receiptUrl') ? raw.receiptUrl : null,
     });
+  }
+  private _payments(
+    body: Record<string, unknown>,
+  ): Promise<Either<Failure, Record<string, unknown>>> {
+    return this._request('/api/asaas/payments', { method: 'POST', body });
+  }
+
+  private _toPaymentResult(
+    raw: Record<string, unknown>,
+  ): Either<Failure, MobilePaymentResult> {
+    const paymentId = optStr(raw, 'paymentId');
+    if (!paymentId) {
+      return left(new NetworkFailure('O servidor não confirmou o pagamento.'));
+    }
+    return right({
+      paymentId,
+      status: str(raw, 'status') || 'PENDING',
+      endToEndId: optStr(raw, 'endToEndId'),
+      receiptUrl: optStr(raw, 'receiptUrl'),
+    });
+  }
+
+  /** Alertas proativos calculados no servidor sobre os dados reais do usuário. */
+  public async fetchAlerts(): Promise<Either<Failure, readonly MobileAlert[]>> {
+    const result = await this._request('/api/v1/mobile/alerts', { method: 'GET' });
+    if (result.isLeft()) return left(result.value);
+    const alerts: MobileAlert[] = [];
+    for (const item of Array.isArray(result.value.alerts) ? result.value.alerts : []) {
+      if (!isPlainRecord(item) || !hasStringField(item, 'id')) continue;
+      alerts.push({
+        id: item.id,
+        kind: str(item, 'kind'),
+        severity: item.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
+        title: str(item, 'title'),
+        message: str(item, 'message'),
+        followUpQuestion: str(item, 'followUpQuestion'),
+      });
+    }
+    return right(alerts);
+  }
+
+  /** Consulta os dados reais do QR Code. Não movimenta dinheiro. */
+  public async decodePixQr(payload: string): Promise<Either<Failure, MobileDecodedQr>> {
+    const result = await this._payments({ action: 'DECODE_PIX_QR', payload });
+    if (result.isLeft()) return left(result.value);
+    const raw = result.value;
+    return right({
+      totalValue: num(raw, 'totalValue'),
+      canBePaid: raw.canBePaid === true,
+      cannotBePaidReason: optStr(raw, 'cannotBePaidReason'),
+      canBePaidWithDifferentValue: raw.canBePaidWithDifferentValue === true,
+      pixKey: optStr(raw, 'pixKey'),
+      receiverName: optStr(raw, 'receiverName'),
+      receiverInstitution: optStr(raw, 'receiverInstitution'),
+      receiverDocument: optStr(raw, 'receiverDocument'),
+      dueDate: optStr(raw, 'dueDate'),
+      description: optStr(raw, 'description'),
+    });
+  }
+
+  public async payPixQr(params: {
+    readonly payload: string;
+    /** Usado só quando o QR Code aceita valor livre. */
+    readonly amount: number | null;
+    readonly idempotencyKey: string;
+  }): Promise<Either<Failure, MobilePaymentResult>> {
+    const result = await this._payments({
+      action: 'PAY_PIX_QR',
+      payload: params.payload,
+      idempotencyKey: params.idempotencyKey,
+      ...(params.amount !== null ? { amount: params.amount } : {}),
+    });
+    return result.isLeft() ? left(result.value) : this._toPaymentResult(result.value);
+  }
+
+  /** Consulta os dados reais do boleto. Não movimenta dinheiro. */
+  public async simulateBill(
+    identificationField: string,
+  ): Promise<Either<Failure, MobileBillSimulation>> {
+    const result = await this._payments({ action: 'SIMULATE_BILL', identificationField });
+    if (result.isLeft()) return left(result.value);
+    const raw = result.value;
+    return right({
+      value: num(raw, 'value'),
+      originalValue: optNum(raw, 'originalValue'),
+      dueDate: optStr(raw, 'dueDate'),
+      beneficiaryName: optStr(raw, 'beneficiaryName'),
+      companyName: optStr(raw, 'companyName'),
+      isOverdue: raw.isOverdue === true,
+      allowChangeValue: raw.allowChangeValue === true,
+      minValue: optNum(raw, 'minValue'),
+      maxValue: optNum(raw, 'maxValue'),
+      fee: num(raw, 'fee'),
+    });
+  }
+
+  public async payBill(params: {
+    readonly identificationField: string;
+    /** Usado só quando o boleto aceita valor diferente do registrado. */
+    readonly amount: number | null;
+    readonly idempotencyKey: string;
+  }): Promise<Either<Failure, MobilePaymentResult>> {
+    const result = await this._payments({
+      action: 'PAY_BILL',
+      identificationField: params.identificationField,
+      idempotencyKey: params.idempotencyKey,
+      ...(params.amount !== null ? { amount: params.amount } : {}),
+    });
+    return result.isLeft() ? left(result.value) : this._toPaymentResult(result.value);
   }
 }

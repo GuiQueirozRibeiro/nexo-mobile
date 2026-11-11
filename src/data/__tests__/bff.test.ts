@@ -190,3 +190,88 @@ describe('NexoBffApiDataSource', () => {
     expect((await client.fetchAsaasBalance()).isLeft()).toBe(true);
   });
 });
+
+describe('NexoBffApiDataSource: pagamentos e alertas', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const stub = (responses: Record<string, unknown>) => {
+    const calls: { url: string; body: Record<string, unknown> | null }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body?: string }) => {
+        const body = init.body ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+        calls.push({ url, body });
+        const key = body && typeof body.action === 'string' ? body.action : url;
+        return { ok: true, status: 200, json: async () => responses[key] ?? {} };
+      }),
+    );
+    return calls;
+  };
+
+  it('consulta de QR Code repassa só o que o servidor informou', async () => {
+    stub({
+      DECODE_PIX_QR: {
+        totalValue: 25.5,
+        canBePaid: true,
+        canBePaidWithDifferentValue: false,
+        receiverName: 'Padaria Exemplo',
+      },
+    });
+    const client = new NexoBffApiDataSource(async () => 'tok', 'https://api.test');
+    const decoded = await client.decodePixQr('000201...');
+    expect(decoded.isRight()).toBe(true);
+    if (decoded.isRight()) {
+      expect(decoded.value.totalValue).toBe(25.5);
+      expect(decoded.value.receiverName).toBe('Padaria Exemplo');
+      expect(decoded.value.pixKey).toBeNull();
+      expect(decoded.value.dueDate).toBeNull();
+    }
+  });
+
+  it('pagamento só envia valor quando informado e exige confirmação do servidor', async () => {
+    const calls = stub({
+      PAY_PIX_QR: { paymentId: 'pix_1', status: 'REQUESTED' },
+      PAY_BILL: { status: 'PENDING' },
+    });
+    const client = new NexoBffApiDataSource(async () => 'tok', 'https://api.test');
+
+    const qr = await client.payPixQr({
+      payload: '000201...',
+      amount: null,
+      idempotencyKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+    });
+    expect(qr.isRight() && qr.value.paymentId).toBe('pix_1');
+    expect(calls[0]?.body).not.toHaveProperty('amount');
+    expect(calls[0]?.body?.idempotencyKey).toBe('a1b2c3d4e5f60718293a4b5c6d7e8f90');
+
+    // Resposta sem identificador do pagamento não é tratada como sucesso.
+    const bill = await client.payBill({
+      identificationField: '2379...',
+      amount: 10,
+      idempotencyKey: 'b1b2c3d4e5f60718293a4b5c6d7e8f90',
+    });
+    expect(bill.isLeft()).toBe(true);
+    expect(calls[1]?.body?.amount).toBe(10);
+  });
+
+  it('alertas: lista do servidor, com severidade padrão segura', async () => {
+    stub({
+      'https://api.test/api/v1/mobile/alerts': {
+        alerts: [
+          { id: 'a', kind: 'DUPLICATE_CHARGE', severity: 'CRITICAL', title: 't', message: 'm', followUpQuestion: 'q' },
+          { id: 'b', kind: 'PRICE_INCREASE', title: 't2', message: 'm2' },
+          { semId: true },
+        ],
+      },
+    });
+    const client = new NexoBffApiDataSource(async () => 'tok', 'https://api.test');
+    const alerts = await client.fetchAlerts();
+    expect(alerts.isRight()).toBe(true);
+    if (alerts.isRight()) {
+      expect(alerts.value).toHaveLength(2);
+      expect(alerts.value[1]?.severity).toBe('WARNING');
+    }
+  });
+});

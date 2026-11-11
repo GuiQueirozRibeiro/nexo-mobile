@@ -98,8 +98,18 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
   }, [biometricService, bffClient]);
 
   const keyValidation = PixKeyValidator.detectAndValidate(pixKey);
-  const validKey: { readonly type: PixKeyType; readonly value: string } | null =
-    keyValidation.isRight() ? keyValidation.value : null;
+  // O validador do domínio não tem o tipo CNPJ: 14 dígitos só com pontuação de
+  // documento são tratados aqui como CNPJ, que é como o gateway espera.
+  const keyDigits = pixKey.replace(/\D/g, '');
+  const looksLikeCnpj = keyDigits.length === 14 && /^[\d./-]+$/.test(pixKey.trim());
+  const validKey: {
+    readonly type: PixKeyType | 'CNPJ';
+    readonly value: string;
+  } | null = looksLikeCnpj
+    ? { type: 'CNPJ', value: keyDigits }
+    : keyValidation.isRight()
+      ? keyValidation.value
+      : null;
 
   const amountDigits = amountRaw.replace(/\D/g, '');
   const currentAmount = amountDigits ? parseInt(amountDigits, 10) / 100 : 0;
@@ -222,7 +232,7 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
           </View>
           <TextInput
             style={styles.textInput}
-            placeholder="CPF, e-mail, telefone ou chave aleatória"
+            placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"
             placeholderTextColor="#4b5563"
             autoCapitalize="none"
             autoCorrect={false}
