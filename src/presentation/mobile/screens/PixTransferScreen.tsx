@@ -7,7 +7,7 @@
  *   a resposta não chegar, a tela informa o erro e não gera comprovante.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -43,6 +43,15 @@ interface PixTransferScreenProps {
 const formatCurrency = (val: number): string =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val);
 
+/** Identificador do pedido de transferência (32 caracteres hexadecimais). */
+function createIdempotencyKey(): string {
+  let key = '';
+  for (let index = 0; index < 32; index += 1) {
+    key += Math.floor(Math.random() * 16).toString(16);
+  }
+  return key;
+}
+
 export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
   bffClient,
   payerName,
@@ -60,6 +69,10 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
   const [limits, setLimits] = useState<MobileTransferLimits | null>(null);
   const [limitsError, setLimitsError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<PixReceiptData | null>(null);
+
+  // Um identificador por pedido. Ele só muda quando o usuário altera valor ou
+  // chave, então repetir o toque no mesmo pedido não gera segunda transferência.
+  const idempotencyKeyRef = useRef(createIdempotencyKey());
 
   const biometricService = React.useMemo(
     () => new BiometricSecurityService(),
@@ -115,6 +128,7 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
       pixKey: validKey.value,
       pixKeyType: validKey.type,
       description: description.trim() || 'Transferência PIX Nexo',
+      idempotencyKey: idempotencyKeyRef.current,
     });
     setIsLoading(false);
 
@@ -188,7 +202,10 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
             placeholderTextColor="#4b5563"
             keyboardType="numeric"
             value={amountDigits ? formatCurrency(currentAmount) : ''}
-            onChangeText={setAmountRaw}
+            onChangeText={(value) => {
+              setAmountRaw(value);
+              idempotencyKeyRef.current = createIdempotencyKey();
+            }}
           />
           {exceedsLimit && limits && (
             <Text style={styles.scheduleSubText}>
@@ -210,7 +227,10 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
             autoCapitalize="none"
             autoCorrect={false}
             value={pixKey}
-            onChangeText={setPixKey}
+            onChangeText={(value) => {
+              setPixKey(value);
+              idempotencyKeyRef.current = createIdempotencyKey();
+            }}
           />
           {prefill?.recipientName && (
             <Text style={styles.scheduleSubText}>

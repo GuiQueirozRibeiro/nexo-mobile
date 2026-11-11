@@ -253,9 +253,15 @@ export class NexoBffApiDataSource {
     readonly pixKey: string;
     readonly pixKeyType: PixKeyType;
     readonly description: string;
+    /**
+     * Identificador único do pedido, criado uma vez por transferência. Se o mesmo
+     * pedido chegar duas vezes (toque duplo, reenvio), o servidor recusa o segundo.
+     */
+    readonly idempotencyKey: string;
   }): Promise<Either<Failure, MobilePixTransferResponse>> {
     const result = await this._pix({
       action: 'CREATE_TRANSFER',
+      idempotencyKey: params.idempotencyKey,
       amount: params.amount,
       pixKey: params.pixKey,
       pixKeyType: params.pixKeyType,

@@ -131,6 +131,7 @@ describe('NexoBffApiDataSource', () => {
       pixKey: 'a@b.com',
       pixKeyType: 'EMAIL',
       description: 'teste',
+      idempotencyKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     });
     expect(result.isLeft()).toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -149,6 +150,7 @@ describe('NexoBffApiDataSource', () => {
       pixKey: 'a@b.com',
       pixKeyType: 'EMAIL',
       description: 'teste',
+      idempotencyKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     });
     expect(result.isLeft()).toBe(true);
     if (result.isLeft()) expect(result.value.message).toContain('Limite diário');
@@ -177,6 +179,7 @@ describe('NexoBffApiDataSource', () => {
       pixKey: 'a@b.com',
       pixKeyType: 'EMAIL',
       description: 'teste',
+      idempotencyKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     });
     expect(transfer.isRight()).toBe(true);
     if (transfer.isRight()) {
