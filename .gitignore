@@ -12,3 +12,10 @@ dist/
 .DS_Store
 HANDOFF/
 
+.env.*
+!.env.example
+*.ipa
+*.aab
+*.apk
+.claude/
+.claude
