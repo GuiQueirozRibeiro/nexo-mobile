@@ -16,6 +16,8 @@
         "NSMicrophoneUsageDescription": "O Nexo Finance usa o microfone só enquanto você fala com o assistente Tino. O áudio não é gravado.",
         "NSSpeechRecognitionUsageDescription": "O Nexo Finance transforma sua fala em texto para enviar a pergunta ao assistente Tino.",
         "NSLocationWhenInUseUsageDescription": "O Nexo Finance lê o nome da rede Wi-Fi para saber se você está em uma rede segura e aplicar o Modo Rua. A localização não é guardada.",
+        "NSPhotoLibraryUsageDescription": "O Nexo Finance acessa suas fotos apenas quando você escolhe salvar ou compartilhar um comprovante PIX.",
+        "NSPhotoLibraryAddUsageDescription": "O Nexo Finance salva comprovantes de transferência PIX na sua galeria quando você solicitar.",
         "ITSAppUsesNonExemptEncryption": false
       },
       "entitlements": {
