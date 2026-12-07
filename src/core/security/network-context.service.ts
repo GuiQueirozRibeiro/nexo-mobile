@@ -46,12 +46,12 @@ export class NetworkContextService {
     try {
       configureOnce();
       const state = await NetInfo.fetch();
-      if (state.type !== NetInfoStateType.wifi) return { isWifi: false, ssid: null };
+      if (state.type !== NetInfoStateType.wifi) return { isWifi: false, ssid: null, bssid: null };
       const raw = state.details?.ssid ?? '';
       const ssid = UNKNOWN_SSIDS.has(raw.trim()) ? null : raw;
-      return { isWifi: true, ssid };
+      return { isWifi: true, ssid, bssid: state.details?.bssid ?? null };
     } catch {
-      return { isWifi: false, ssid: null };
+      return { isWifi: false, ssid: null, bssid: null };
     }
   }
 }

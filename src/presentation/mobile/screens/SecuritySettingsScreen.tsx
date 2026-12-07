@@ -26,8 +26,10 @@ import {
   type NetworkSnapshot,
   STREET_CAP_OPTIONS,
   type SecuritySettings,
+  currentTrustedNetwork,
   evaluateStreetMode,
   normalizeNetworkName,
+  sameNetwork,
 } from '../../../core';
 import type { NetworkContextService } from '../../../core/security/network-context.service';
 
@@ -85,9 +87,12 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
   const street = settings.streetMode;
   const status = current ? evaluateStreetMode(street, current) : null;
   const currentSsid = current?.isWifi && current.ssid ? normalizeNetworkName(current.ssid) : null;
+  const currentNetwork = current ? currentTrustedNetwork(current) : null;
+  const isCurrentTrusted =
+    currentNetwork !== null && street.trustedNetworks.some((n) => sameNetwork(n, currentNetwork));
   const canAddCurrent =
-    currentSsid !== null &&
-    !street.trustedNetworks.includes(currentSsid) &&
+    currentNetwork !== null &&
+    !isCurrentTrusted &&
     street.trustedNetworks.length < MAX_TRUSTED_NETWORKS;
 
   const handleAllowNetworkName = async () => {
@@ -217,16 +222,21 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
           {street.trustedNetworks.length === 0 && (
             <Text style={styles.rowDesc}>Nenhuma rede cadastrada.</Text>
           )}
-          {street.trustedNetworks.map((name) => (
-            <View key={name} style={styles.networkRow}>
-              <Text style={styles.networkName}>📶 {name}</Text>
+          {street.trustedNetworks.map((network) => (
+            <View key={`${network.ssid}|${network.bssid}`} style={styles.networkRow}>
+              <Text style={styles.networkName}>
+                📶 {network.ssid}{' '}
+                <Text style={styles.networkBssid}>roteador …{network.bssid.slice(-5)}</Text>
+              </Text>
               <TouchableOpacity
                 onPress={() =>
                   void save({
                     ...settings,
                     streetMode: {
                       ...street,
-                      trustedNetworks: street.trustedNetworks.filter((n) => n !== name),
+                      trustedNetworks: street.trustedNetworks.filter(
+                        (n) => !sameNetwork(n, network),
+                      ),
                     },
                   })
                 }
@@ -246,30 +256,35 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
               style={[styles.secondaryButton, !canAddCurrent && styles.buttonDisabled]}
               disabled={!canAddCurrent || isSaving}
               onPress={() =>
-                currentSsid &&
+                currentNetwork &&
                 void save({
                   ...settings,
                   streetMode: {
                     ...street,
-                    trustedNetworks: [...street.trustedNetworks, currentSsid],
+                    trustedNetworks: [...street.trustedNetworks, currentNetwork],
                   },
                 })
               }
             >
               <Text style={styles.secondaryButtonText}>
-                {currentSsid
-                  ? street.trustedNetworks.includes(currentSsid)
-                    ? `${currentSsid} já é segura`
-                    : `Adicionar a rede atual (${currentSsid})`
-                  : current?.isWifi
-                    ? 'Nome da rede indisponível'
-                    : 'Conecte-se ao Wi-Fi para adicionar'}
+                {currentNetwork
+                  ? isCurrentTrusted
+                    ? `${currentNetwork.ssid} já é segura`
+                    : `Adicionar a rede atual (${currentNetwork.ssid})`
+                  : currentSsid
+                    ? 'Roteador da rede indisponível'
+                    : current?.isWifi
+                      ? 'Nome da rede indisponível'
+                      : 'Conecte-se ao Wi-Fi para adicionar'}
               </Text>
             </TouchableOpacity>
           )}
           <Text style={styles.hint}>
-            Adicionar rede, aumentar o teto ou desligar o Modo Rua pede biometria.
-            A localização só é usada para ler o nome do Wi-Fi e não é guardada.
+            Cada rede segura fica presa ao roteador: um Wi-Fi com o mesmo nome em
+            outro lugar não conta. Com mais de um roteador em casa, adicione a rede
+            perto de cada um. Adicionar rede, aumentar o teto ou desligar o Modo
+            Rua pede biometria. A localização só é usada para ler o Wi-Fi e não é
+            guardada.
           </Text>
         </View>
 
@@ -280,6 +295,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
               <Text style={styles.rowName}>Notificações da conta</Text>
               <Text style={styles.rowDesc}>
                 PIX recebido, PIX enviado, aumento de limite e aparelho novo.
+                Desligar pede biometria.
               </Text>
             </View>
             {isPushBusy ? (
@@ -344,7 +360,8 @@ const styles = StyleSheet.create({
   statusOff: { backgroundColor: '#0f1f17' },
   statusText: { color: '#ffffff', fontSize: 12 },
   networkRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  networkName: { color: '#d1d5db', fontSize: 13 },
+  networkName: { color: '#d1d5db', fontSize: 13, flex: 1 },
+  networkBssid: { color: '#6b7280', fontSize: 11 },
   removeText: { color: '#f87171', fontSize: 12, fontWeight: '600' },
   secondaryButton: {
     borderWidth: 1,

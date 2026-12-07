@@ -118,12 +118,19 @@ export class PushRegistrationService {
     if (await this.isEnabled()) await this.enable();
   }
 
-  /** Desliga os alertas deste aparelho (também usado ao sair da conta). */
+  /**
+   * Desliga os alertas deste aparelho (também usado ao sair da conta).
+   *
+   * O token só sai do cofre depois que o servidor confirma. Se falhar, ele fica
+   * guardado: no próximo login, `refresh()` cadastra o aparelho para o novo
+   * usuário, e o servidor tira o aparelho da conta anterior.
+   */
   public async disable(): Promise<Either<Failure, true>> {
     const token = await this.storedToken();
     if (!token) return right(true);
     const result = await this._api.unregisterDevice(token);
+    if (result.isLeft()) return left(result.value);
     await this._store.removeItem(TOKEN_KEY);
-    return result.isLeft() ? left(result.value) : right(true);
+    return right(true);
   }
 }

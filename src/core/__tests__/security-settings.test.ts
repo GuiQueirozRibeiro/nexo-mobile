@@ -15,9 +15,10 @@ import {
 } from '@/core';
 import { speechErrorMessage } from '@/presentation/mobile/hooks/speech-errors';
 
+const HOME = { ssid: 'Casa', bssid: 'aa:bb:cc:dd:ee:01' };
 const street = (over: Partial<SecuritySettings['streetMode']> = {}): SecuritySettings => ({
   ...DEFAULT_SECURITY_SETTINGS,
-  streetMode: { enabled: true, capBrl: 200, trustedNetworks: ['Casa'], ...over },
+  streetMode: { enabled: true, capBrl: 200, trustedNetworks: [HOME], ...over },
 });
 
 class MemoryStore implements ISecureKeyValueStore {
@@ -40,13 +41,29 @@ describe('configurações de segurança', () => {
       lockOnLaunch: 'não',
       backgroundGraceSeconds: 99999,
       inactivityMinutes: 0,
-      streetMode: { enabled: true, capBrl: 1_000_000, trustedNetworks: ['  Casa ', 'Casa', '"Escritório"', 7, ''] },
+      streetMode: {
+        enabled: true,
+        capBrl: 1_000_000,
+        trustedNetworks: [
+          'Casa',
+          { ssid: '  Casa ', bssid: 'AA:BB:CC:DD:EE:01' },
+          { ssid: 'Casa', bssid: 'aa:bb:cc:dd:ee:01' },
+          { ssid: '"Escritório"', bssid: 'aa:bb:cc:dd:ee:02' },
+          { ssid: 'SemRoteador', bssid: '02:00:00:00:00:00' },
+          { ssid: '', bssid: 'aa:bb:cc:dd:ee:03' },
+          7,
+        ],
+      },
     });
     expect(parsed).toEqual({
       lockOnLaunch: true,
       backgroundGraceSeconds: 0,
       inactivityMinutes: 5,
-      streetMode: { enabled: true, capBrl: 200, trustedNetworks: ['Casa', 'Escritório'] },
+      streetMode: {
+        enabled: true,
+        capBrl: 200,
+        trustedNetworks: [HOME, { ssid: 'Escritório', bssid: 'aa:bb:cc:dd:ee:02' }],
+      },
     });
   });
 
@@ -57,7 +74,7 @@ describe('configurações de segurança', () => {
     expect(isLoosening(base, { ...base, inactivityMinutes: 10 })).toBe(true);
     expect(isLoosening(base, { ...base, streetMode: { ...base.streetMode, enabled: false } })).toBe(true);
     expect(isLoosening(base, { ...base, streetMode: { ...base.streetMode, capBrl: 500 } })).toBe(true);
-    expect(isLoosening(base, { ...base, streetMode: { ...base.streetMode, trustedNetworks: ['Casa', 'Bar'] } })).toBe(true);
+    expect(isLoosening(base, { ...base, streetMode: { ...base.streetMode, trustedNetworks: [HOME, { ssid: 'Casa', bssid: 'aa:bb:cc:dd:ee:99' }] } })).toBe(true);
     // Mais restrito não pede biometria.
     expect(isLoosening(base, { ...base, inactivityMinutes: 2 })).toBe(false);
     expect(isLoosening(base, { ...base, streetMode: { ...base.streetMode, capBrl: 100 } })).toBe(false);
@@ -85,22 +102,29 @@ describe('configurações de segurança', () => {
 
 describe('Modo Rua', () => {
   it('não restringe desligado nem na rede segura', () => {
-    expect(evaluateStreetMode(street({ enabled: false }).streetMode, { isWifi: false, ssid: null }).restricted).toBe(false);
-    expect(evaluateStreetMode(street().streetMode, { isWifi: true, ssid: '"Casa"' }).restricted).toBe(false);
+    expect(evaluateStreetMode(street({ enabled: false }).streetMode, { isWifi: false, ssid: null, bssid: null }).restricted).toBe(false);
+    expect(evaluateStreetMode(street().streetMode, { isWifi: true, ssid: '"Casa"', bssid: 'AA:BB:CC:DD:EE:01' }).restricted).toBe(false);
   });
 
   it('restringe no 4G, em rede desconhecida e sem o nome da rede', () => {
     for (const network of [
-      { isWifi: false, ssid: null },
-      { isWifi: true, ssid: 'Cafeteria' },
-      { isWifi: true, ssid: null },
+      { isWifi: false, ssid: null, bssid: null },
+      { isWifi: true, ssid: 'Cafeteria', bssid: 'aa:bb:cc:dd:ee:10' },
+      { isWifi: true, ssid: null, bssid: null },
+      { isWifi: true, ssid: 'Casa', bssid: null },
     ]) {
       expect(evaluateStreetMode(street().streetMode, network)).toMatchObject({ restricted: true, capBrl: 200 });
     }
   });
 
+  it('não aceita Wi-Fi com o mesmo nome em outro roteador', () => {
+    const spoofed = evaluateStreetMode(street().streetMode, { isWifi: true, ssid: 'Casa', bssid: 'aa:bb:cc:dd:ee:66' });
+    expect(spoofed).toMatchObject({ restricted: true, capBrl: 200 });
+    expect(spoofed.reason).toContain('o roteador é outro');
+  });
+
   it('recusa só acima do teto, com motivo', () => {
-    const status = evaluateStreetMode(street().streetMode, { isWifi: true, ssid: 'Cafeteria' });
+    const status = evaluateStreetMode(street().streetMode, { isWifi: true, ssid: 'Cafeteria', bssid: 'aa:bb:cc:dd:ee:10' });
     expect(streetModeRefusal(status, 200)).toBeNull();
     const refusal = streetModeRefusal(status, 200.01);
     expect(refusal).toContain('Cafeteria');

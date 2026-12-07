@@ -285,11 +285,19 @@ export default function App() {
     return streetModeRefusal(evaluateStreetMode(street, await networkService.current()), amountBrl);
   }, []);
 
-  const handleTogglePush = useCallback(async (enable: boolean): Promise<string | null> => {
-    const result = enable ? await pushService.enable() : await pushService.disable();
-    setPushEnabled(await pushService.isEnabled());
-    return result.isLeft() ? result.value.message : null;
-  }, []);
+  const handleTogglePush = useCallback(
+    async (enable: boolean): Promise<string | null> => {
+      // Desligar alertas também afrouxa a proteção: quem pega o celular não pode
+      // silenciar o aviso de PIX sem o dono.
+      if (!enable && !(await authorize('Confirme para desligar os alertas da conta'))) {
+        return 'Biometria não confirmada. Os alertas continuam ligados.';
+      }
+      const result = enable ? await pushService.enable() : await pushService.disable();
+      setPushEnabled(await pushService.isEnabled());
+      return result.isLeft() ? result.value.message : null;
+    },
+    [authorize],
+  );
 
   // Uma vez por abertura do app: atualiza o cadastro do aparelho se o push está ligado.
   const pushSyncedRef = useRef(false);
@@ -310,8 +318,12 @@ export default function App() {
   );
 
   const handleSignOut = useCallback(() => {
-    // Descadastra o aparelho antes de apagar o token da sessão.
-    void pushService.disable().finally(() => authService.signOut());
+    // Descadastra o aparelho antes de apagar o token da sessão: `signOut` só
+    // roda depois que o pedido ao servidor terminar (com sucesso ou não).
+    void (async () => {
+      await pushService.disable().catch(() => undefined);
+      await authService.signOut();
+    })();
     pushSyncedRef.current = false;
     setPushEnabled(false);
     applySettings(DEFAULT_SECURITY_SETTINGS);
