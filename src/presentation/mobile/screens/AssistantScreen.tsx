@@ -18,11 +18,12 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { ScrollViewInstance } from 'react-native';
 import type {
   AssistantChatDataSource,
   AssistantChatMessage,
@@ -85,7 +86,7 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
   const [isStreaming, setIsStreaming] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const abortRef = useRef<AbortController | null>(null);
   const pendingTextRef = useRef('');
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

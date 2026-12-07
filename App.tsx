@@ -25,6 +25,7 @@ import { registerRootComponent } from 'expo';
 import { fetch as expoFetch } from 'expo/fetch';
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   type AuthSession,
   AuthSessionService,
@@ -550,4 +551,12 @@ const styles = StyleSheet.create({
   },
 });
 
-registerRootComponent(App);
+function AppRoot() {
+  return (
+    <SafeAreaProvider>
+      <App />
+    </SafeAreaProvider>
+  );
+}
+
+registerRootComponent(AppRoot);

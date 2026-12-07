@@ -6,13 +6,7 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0b0c0e"
-    },
     "scheme": "nexo",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "br.com.eximiatech.nexo",
@@ -21,7 +15,8 @@
         "NSCameraUsageDescription": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos.",
         "NSMicrophoneUsageDescription": "O Nexo Finance usa o microfone só enquanto você fala com o assistente Tino. O áudio não é gravado.",
         "NSSpeechRecognitionUsageDescription": "O Nexo Finance transforma sua fala em texto para enviar a pergunta ao assistente Tino.",
-        "NSLocationWhenInUseUsageDescription": "O Nexo Finance lê o nome da rede Wi-Fi para saber se você está em uma rede segura e aplicar o Modo Rua. A localização não é guardada."
+        "NSLocationWhenInUseUsageDescription": "O Nexo Finance lê o nome da rede Wi-Fi para saber se você está em uma rede segura e aplicar o Modo Rua. A localização não é guardada.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "entitlements": {
         "com.apple.developer.networking.wifi-info": true
@@ -58,10 +53,19 @@
     "plugins": [
       "expo-secure-store",
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 320,
+          "resizeMode": "contain",
+          "backgroundColor": "#0b0c0e"
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos.",
-          "microphonePermission": false,
+          "microphonePermission": "O Nexo Finance usa o microfone só enquanto você fala com o assistente Tino. O áudio não é gravado.",
           "recordAudioAndroid": false
         }
       ],

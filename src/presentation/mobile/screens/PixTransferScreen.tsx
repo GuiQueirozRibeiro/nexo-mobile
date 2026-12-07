@@ -14,11 +14,11 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   ActivityIndicator,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { BiometricSecurityService, type BiometricCapability } from '../../../core';
 import { type PixKeyType, PixKeyValidator } from '../../../domain';
 import type { MobileTransferLimits, NexoBffApiDataSource } from '../../../data';

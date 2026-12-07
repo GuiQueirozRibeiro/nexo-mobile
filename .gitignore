@@ -25,3 +25,7 @@ google-services-key.json
 google-services.json
 *-service-account*.json
 dist-check/
+
+# Pastas nativas geradas pelo prebuild (o EAS gera no build)
+/ios
+/android

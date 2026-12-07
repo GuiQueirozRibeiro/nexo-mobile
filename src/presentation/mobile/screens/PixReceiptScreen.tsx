@@ -12,11 +12,11 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   Alert,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { shareReceiptPdf } from '../../../core/receipts/receipt-share.service';
 
 export interface PixReceiptData {

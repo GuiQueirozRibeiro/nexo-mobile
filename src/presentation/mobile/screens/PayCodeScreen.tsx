@@ -17,12 +17,12 @@ import {
   TextInput,
   TouchableOpacity,
   StyleSheet,
-  SafeAreaView,
   ScrollView,
   ActivityIndicator,
   Alert,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { BiometricSecurityService } from '../../../core';
 import { shareReceiptPdf } from '../../../core/receipts/receipt-share.service';
 import type {
