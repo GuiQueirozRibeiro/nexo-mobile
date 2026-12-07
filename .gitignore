@@ -19,3 +19,9 @@ HANDOFF/
 *.apk
 .claude/
 .claude
+
+# Chaves do Google (Play Store e Firebase Android): ficam no EAS, nunca no git
+google-services-key.json
+google-services.json
+*-service-account*.json
+dist-check/

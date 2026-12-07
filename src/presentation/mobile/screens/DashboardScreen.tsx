@@ -36,6 +36,9 @@ interface DashboardScreenProps {
   readonly onOpenStatement: () => void;
   readonly onOpenQrScanner: () => void;
   readonly onOpenAssistant: () => void;
+  readonly onOpenCards: () => void;
+  readonly onOpenSavings: () => void;
+  readonly onOpenSecurity: () => void;
   readonly onLockApp: () => void;
   readonly onSignOut: () => void;
 }
@@ -57,6 +60,9 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   onOpenStatement,
   onOpenQrScanner,
   onOpenAssistant,
+  onOpenCards,
+  onOpenSavings,
+  onOpenSecurity,
   onLockApp,
   onSignOut,
 }) => {
@@ -232,7 +238,10 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             { id: 'scan', label: 'Ler QR ou boleto', icon: '📷', onPress: onOpenQrScanner },
             { id: 'assistant', label: assistantName, icon: '✨', onPress: onOpenAssistant },
             { id: 'statement', label: 'Extrato', icon: '📄', onPress: onOpenStatement },
-            { id: 'limits', label: 'Limites', icon: '🛡️', onPress: onOpenLimits },
+            { id: 'cards', label: 'Cartões', icon: '💳', onPress: onOpenCards },
+            { id: 'savings', label: 'Caixinhas', icon: '🎯', onPress: onOpenSavings },
+            { id: 'limits', label: 'Limites', icon: '📊', onPress: onOpenLimits },
+            { id: 'security', label: 'Segurança', icon: '🛡️', onPress: onOpenSecurity },
             { id: 'bank', label: 'Conectar banco', icon: '🏛️', onPress: handleConnectBank },
           ].map((act) => (
             <TouchableOpacity

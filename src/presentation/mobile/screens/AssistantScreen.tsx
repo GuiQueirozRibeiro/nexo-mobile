@@ -7,6 +7,8 @@
  *   redesenhar a lista a cada pedaço que chega da rede.
  * - Quando o assistente prepara um PIX, a tela mostra a proposta. O envio só
  *   acontece na tela de transferência, depois da biometria.
+ * - O microfone transcreve a fala no próprio aparelho e envia o texto como
+ *   pergunta. O áudio não sai do aparelho.
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,6 +29,7 @@ import type {
   AssistantPixAction,
   AssistantStreamEvent,
 } from '../../../data';
+import { useVoiceInput } from '../hooks/useVoiceInput';
 
 interface ChatItem {
   readonly id: string;
@@ -187,6 +190,18 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
     setIsStreaming(false);
   };
 
+  const voice = useVoiceInput((spoken) => {
+    void handleSend(spoken);
+  });
+
+  const handleMicPress = () => {
+    if (voice.isListening) {
+      voice.stop();
+    } else if (!isStreaming) {
+      void voice.start();
+    }
+  };
+
   // Vindo de um alerta: envia a pergunta uma única vez ao abrir.
   const sentInitialRef = useRef(false);
   useEffect(() => {
@@ -298,15 +313,46 @@ export const AssistantScreen: React.FC<AssistantScreenProps> = ({
           )}
         </ScrollView>
 
+        {(voice.isListening || voice.error) && (
+          <View style={styles.voiceBanner}>
+            {voice.isListening ? (
+              <>
+                <View style={styles.voiceDot} />
+                <Text style={styles.voiceBannerText} numberOfLines={2}>
+                  {voice.partialText || 'Ouvindo... fale sua pergunta'}
+                </Text>
+                <TouchableOpacity onPress={voice.cancel} accessibilityRole="button">
+                  <Text style={styles.voiceCancelText}>Cancelar</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <Text style={styles.voiceErrorText}>{voice.error}</Text>
+            )}
+          </View>
+        )}
+
         <View style={styles.inputContainer}>
+          <TouchableOpacity
+            style={[
+              styles.micButton,
+              voice.isListening && styles.micButtonActive,
+              isStreaming && styles.sendButtonDisabled,
+            ]}
+            onPress={handleMicPress}
+            disabled={isStreaming && !voice.isListening}
+            accessibilityRole="button"
+            accessibilityLabel={voice.isListening ? 'Parar e enviar' : 'Perguntar por voz'}
+          >
+            <Text style={styles.micButtonText}>{voice.isListening ? '■' : '🎙'}</Text>
+          </TouchableOpacity>
           <TextInput
             style={styles.textInput}
-            placeholder="Escreva sua pergunta"
+            placeholder={voice.isListening ? 'Ouvindo...' : 'Escreva ou fale sua pergunta'}
             placeholderTextColor="#6b7280"
             value={inputText}
             onChangeText={setInputText}
             onSubmitEditing={() => void handleSend()}
-            editable={!isStreaming}
+            editable={!isStreaming && !voice.isListening}
             maxLength={2000}
             returnKeyType="send"
           />
@@ -421,5 +467,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sendButtonDisabled: { opacity: 0.4 },
+  micButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#181b24',
+    borderWidth: 1,
+    borderColor: '#2a2f3c',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  micButtonActive: { backgroundColor: '#7f1d1d', borderColor: '#ef4444' },
+  micButtonText: { color: '#ffffff', fontSize: 16 },
+  voiceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#161922',
+    borderTopWidth: 1,
+    borderTopColor: '#242938',
+  },
+  voiceDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#ef4444' },
+  voiceBannerText: { flex: 1, color: '#ffffff', fontSize: 13 },
+  voiceCancelText: { color: '#ff5500', fontSize: 13, fontWeight: '600' },
+  voiceErrorText: { flex: 1, color: '#fca5a5', fontSize: 12 },
   sendButtonText: { color: '#ffffff', fontSize: 16 },
 });

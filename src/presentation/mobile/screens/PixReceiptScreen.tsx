@@ -14,9 +14,10 @@ import {
   StyleSheet,
   SafeAreaView,
   ScrollView,
-  Share,
+  Alert,
   Linking,
 } from 'react-native';
+import { shareReceiptPdf } from '../../../core/receipts/receipt-share.service';
 
 export interface PixReceiptData {
   /** Identificador da transferência no Asaas. */
@@ -66,39 +67,23 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
     receipt.endToEndId ?? 'Disponível após a liquidação';
 
   const handleShareReceipt = async () => {
-    try {
-      const shareMessage = [
-        '========================================',
-        '       COMPROVANTE DE TRANSFERÊNCIA PIX',
-        '               NEXO FINANCE            ',
-        '========================================',
-        `Valor: ${formatCurrency(receipt.amount)}`,
-        `Data/Hora: ${formattedDate}`,
-        '----------------------------------------',
-        `Situação: ${statusLabel}`,
-        '----------------------------------------',
-        'DESTINATÁRIO:',
-        ...(receipt.recipientName ? [`Nome: ${receipt.recipientName}`] : []),
-        `Chave: ${receipt.recipientKey}`,
-        '----------------------------------------',
-        'PAGADOR:',
-        `Nome: ${receipt.payerName}`,
-        'Conta: Nexo Finance (Asaas)',
-        '----------------------------------------',
-        'IDENTIFICAÇÃO:',
-        `ID Transação: ${receipt.transferId}`,
-        `ID Fim a Fim (E2E): ${endToEndLabel}`,
-        '========================================',
-        'Comprovante emitido via Nexo Finance Mobile',
-      ].join('\n');
-
-      await Share.share({
-        message: shareMessage,
-        title: `Comprovante PIX - ${formatCurrency(receipt.amount)}`,
-      });
-    } catch {
-      // Ignora cancelamento de compartilhamento
-    }
+    const shared = await shareReceiptPdf({
+      title: 'Comprovante de transferência PIX',
+      amountBrl: receipt.amount,
+      statusLabel,
+      timestampIso: receipt.timestampIso,
+      rows: [
+        ...(receipt.recipientName ? ([['Destinatário', receipt.recipientName]] as const) : []),
+        ['Chave PIX', receipt.recipientKey],
+        ...(receipt.description ? ([['Descrição', receipt.description]] as const) : []),
+        ['Pagador', receipt.payerName],
+        ['Conta de origem', 'Nexo Finance (Asaas)'],
+        ['Situação no Asaas', receipt.status],
+        ['ID da transferência', receipt.transferId],
+        ['Fim a fim (E2E)', endToEndLabel],
+      ],
+    });
+    if (shared.isLeft()) Alert.alert('Comprovante', shared.value.message);
   };
 
   return (
@@ -190,7 +175,7 @@ export const PixReceiptScreen: React.FC<PixReceiptScreenProps> = ({
             activeOpacity={0.8}
           >
             <Text style={styles.shareButtonIcon}>📤</Text>
-            <Text style={styles.shareButtonText}>Compartilhar comprovante</Text>
+            <Text style={styles.shareButtonText}>Compartilhar comprovante (PDF)</Text>
           </TouchableOpacity>
 
           {receipt.receiptUrl && (

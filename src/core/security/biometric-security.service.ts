@@ -159,18 +159,21 @@ export class BiometricSecurityService {
   public async authenticatePixTransfer(params: {
     readonly amountFormatted: string;
     readonly recipientName: string;
+    /** Texto da operação no pedido de biometria. Padrão: "PIX". */
+    readonly operationLabel?: string;
   }): Promise<Either<Failure, boolean>> {
     try {
       const capabilities = await this.getCapabilities();
 
+      const operation = params.operationLabel ?? 'PIX';
       const isFaceId = capabilities.primaryType === 'FACIAL_RECOGNITION';
       const isFingerprint = capabilities.primaryType === 'FINGERPRINT';
 
       const promptTitle = isFaceId
-        ? `Confirmar PIX de ${params.amountFormatted} com Face ID`
+        ? `Confirmar ${operation} de ${params.amountFormatted} com Face ID`
         : isFingerprint
-          ? `Confirmar PIX de ${params.amountFormatted} no Sensor Digital`
-          : `Confirmar PIX de ${params.amountFormatted} com Biometria`;
+          ? `Confirmar ${operation} de ${params.amountFormatted} no Sensor Digital`
+          : `Confirmar ${operation} de ${params.amountFormatted} com Biometria`;
 
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: promptTitle,
@@ -186,7 +189,7 @@ export class BiometricSecurityService {
       return left(
         new ValidationFailure(
           result.error === 'user_cancel'
-            ? 'Transferência PIX cancelada.'
+            ? 'Operação cancelada.'
             : 'Validação biométrica transacional rejeitada.',
         ),
       );

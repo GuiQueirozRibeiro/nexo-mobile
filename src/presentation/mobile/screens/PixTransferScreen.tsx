@@ -38,6 +38,8 @@ interface PixTransferScreenProps {
   readonly prefill?: PixTransferPrefill;
   readonly onBack: () => void;
   readonly onTransferDone: () => void;
+  /** Modo Rua: devolve a recusa para o valor, ou `null` quando pode seguir. */
+  readonly checkStreetMode: (amountBrl: number) => Promise<string | null>;
 }
 
 const formatCurrency = (val: number): string =>
@@ -58,6 +60,7 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
   prefill,
   onBack,
   onTransferDone,
+  checkStreetMode,
 }) => {
   const [amountRaw, setAmountRaw] = useState(
     prefill?.amount ? String(Math.round(prefill.amount * 100)) : '',
@@ -122,6 +125,12 @@ export const PixTransferScreen: React.FC<PixTransferScreenProps> = ({
 
   const handleConfirmPix = async () => {
     if (!validKey || currentAmount <= 0 || isLoading) return;
+
+    const streetRefusal = await checkStreetMode(currentAmount);
+    if (streetRefusal) {
+      Alert.alert('Modo Rua ligado', streetRefusal);
+      return;
+    }
 
     const authResult = await biometricService.authenticatePixTransfer({
       amountFormatted: formatCurrency(currentAmount),

@@ -18,7 +18,13 @@
       "bundleIdentifier": "br.com.eximiatech.nexo",
       "infoPlist": {
         "NSFaceIDUsageDescription": "O Nexo Finance usa o Face ID para desbloquear o aplicativo e confirmar transferências PIX.",
-        "NSCameraUsageDescription": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos."
+        "NSCameraUsageDescription": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos.",
+        "NSMicrophoneUsageDescription": "O Nexo Finance usa o microfone só enquanto você fala com o assistente Tino. O áudio não é gravado.",
+        "NSSpeechRecognitionUsageDescription": "O Nexo Finance transforma sua fala em texto para enviar a pergunta ao assistente Tino.",
+        "NSLocationWhenInUseUsageDescription": "O Nexo Finance lê o nome da rede Wi-Fi para saber se você está em uma rede segura e aplicar o Modo Rua. A localização não é guardada."
+      },
+      "entitlements": {
+        "com.apple.developer.networking.wifi-info": true
       }
     },
     "android": {
@@ -31,7 +37,16 @@
         "USE_BIOMETRIC",
         "USE_FINGERPRINT",
         "CAMERA",
-        "VIBRATE"
+        "VIBRATE",
+        "RECORD_AUDIO",
+        "ACCESS_WIFI_STATE",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "owner": "guiqueirozribeiro",
@@ -48,6 +63,30 @@
           "cameraPermission": "O Nexo Finance usa a câmera para ler QR Codes PIX e códigos de barras de boletos.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "O Nexo Finance usa o microfone só enquanto você fala com o assistente Tino. O áudio não é gravado.",
+          "speechRecognitionPermission": "O Nexo Finance transforma sua fala em texto para enviar a pergunta ao assistente Tino.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "O Nexo Finance lê o nome da rede Wi-Fi para saber se você está em uma rede segura e aplicar o Modo Rua. A localização não é guardada.",
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#ff5500"
         }
       ]
     ]

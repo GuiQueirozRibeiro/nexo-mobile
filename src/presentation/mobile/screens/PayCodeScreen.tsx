@@ -24,6 +24,7 @@ import {
   Linking,
 } from 'react-native';
 import { BiometricSecurityService } from '../../../core';
+import { shareReceiptPdf } from '../../../core/receipts/receipt-share.service';
 import type {
   MobileBillSimulation,
   MobileDecodedQr,
@@ -40,6 +41,8 @@ interface PayCodeScreenProps {
   readonly target: PayCodeTarget;
   readonly onBack: () => void;
   readonly onPaid: () => void;
+  /** Modo Rua: devolve a recusa para o valor, ou `null` quando pode seguir. */
+  readonly checkStreetMode: (amountBrl: number) => Promise<string | null>;
 }
 
 interface CodeDetails {
@@ -111,6 +114,7 @@ export const PayCodeScreen: React.FC<PayCodeScreenProps> = ({
   target,
   onBack,
   onPaid,
+  checkStreetMode,
 }) => {
   const [details, setDetails] = useState<CodeDetails | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -118,6 +122,7 @@ export const PayCodeScreen: React.FC<PayCodeScreenProps> = ({
   const [isPaying, setIsPaying] = useState(false);
   const [result, setResult] = useState<MobilePaymentResult | null>(null);
   const [paidAmount, setPaidAmount] = useState(0);
+  const [paidAtIso, setPaidAtIso] = useState('');
 
   const biometricService = React.useMemo(() => new BiometricSecurityService(), []);
   const idempotencyKeyRef = useRef(createIdempotencyKey());
@@ -155,9 +160,16 @@ export const PayCodeScreen: React.FC<PayCodeScreenProps> = ({
   const handlePay = async () => {
     if (!details || details.blockedReason || amount <= 0 || isPaying) return;
 
+    const streetRefusal = await checkStreetMode(amount);
+    if (streetRefusal) {
+      Alert.alert('Modo Rua ligado', streetRefusal);
+      return;
+    }
+
     const authResult = await biometricService.authenticatePixTransfer({
       amountFormatted: formatCurrency(amount),
       recipientName: details.recipientLabel,
+      operationLabel: isPix ? 'pagamento PIX' : 'pagamento do boleto',
     });
     if (authResult.isLeft()) {
       Alert.alert('Autenticação recusada', authResult.value.message);
@@ -185,6 +197,7 @@ export const PayCodeScreen: React.FC<PayCodeScreenProps> = ({
       return;
     }
     setPaidAmount(amount);
+    setPaidAtIso(new Date().toISOString());
     setResult(payment.value);
     onPaid();
   };
@@ -234,6 +247,31 @@ export const PayCodeScreen: React.FC<PayCodeScreenProps> = ({
                 Fim a fim (E2E): {result.endToEndId ?? 'disponível após a liquidação'}
               </Text>
             )}
+            <TouchableOpacity
+              style={styles.secondaryButton}
+              onPress={() => {
+                const settled = result.status === 'DONE' || result.status === 'PAID';
+                void shareReceiptPdf({
+                  title: isPix ? 'Comprovante de pagamento PIX' : 'Comprovante de pagamento de boleto',
+                  amountBrl: paidAmount,
+                  statusLabel: settled ? 'Pagamento concluído' : 'Pagamento em processamento',
+                  timestampIso: paidAtIso,
+                  rows: [
+                    ...(details?.rows ?? []),
+                    ...(isPix ? [] : ([['Linha digitável', code]] as const)),
+                    ['Situação no Asaas', result.status],
+                    ['Identificador', result.paymentId],
+                    ...(isPix
+                      ? ([['Fim a fim (E2E)', result.endToEndId ?? 'Disponível após a liquidação']] as const)
+                      : []),
+                  ],
+                }).then((shared) => {
+                  if (shared.isLeft()) Alert.alert('Comprovante', shared.value.message);
+                });
+              }}
+            >
+              <Text style={styles.secondaryButtonText}>Compartilhar comprovante (PDF)</Text>
+            </TouchableOpacity>
             {result.receiptUrl && (
               <TouchableOpacity
                 style={styles.secondaryButton}

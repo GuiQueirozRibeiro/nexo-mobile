@@ -45,10 +45,54 @@ export interface MobileOverviewTransaction {
   readonly dateIso: string;
 }
 
+export interface MobileCreditCard {
+  readonly id: string;
+  readonly cardName: string;
+  readonly institution: string;
+  readonly lastFourDigits: string;
+  readonly brand: string;
+  readonly usedAmount: number;
+  readonly totalLimit: number;
+  readonly closingDay: number;
+  readonly dueDay: number;
+  readonly invoiceStatus: 'OPEN' | 'CLOSED' | 'PAID';
+}
+
 export interface MobileOverview {
   readonly accounts: readonly MobileAccount[];
   readonly transactions: readonly MobileOverviewTransaction[];
+  /** Cartões cadastrados no portal. */
+  readonly creditCards: readonly MobileCreditCard[];
   readonly updatedAtIso: string | null;
+}
+
+export interface MobilePendingRaise {
+  /** `null` = voltar ao teto do servidor. */
+  readonly valueBrl: number | null;
+  readonly effectiveAtIso: string;
+}
+
+export interface MobilePreferences {
+  readonly serverLimits: {
+    readonly day: { readonly perTransferBrl: number; readonly dailyBrl: number };
+    readonly night: { readonly perTransferBrl: number; readonly dailyBrl: number };
+    readonly nightStartHour: number;
+    readonly nightEndHour: number;
+  };
+  /** `null` = usa o teto do servidor. */
+  readonly dayDailyLimitBrl: number | null;
+  readonly nightDailyLimitBrl: number | null;
+  readonly emailReceipts: boolean;
+  readonly pendingDay: MobilePendingRaise | null;
+  readonly pendingNight: MobilePendingRaise | null;
+}
+
+export interface MobileSavingsBox {
+  readonly id: string;
+  readonly name: string;
+  readonly targetBrl: number;
+  readonly savedBrl: number;
+  readonly updatedAtIso: string;
 }
 
 export interface MobileTransferLimits {
@@ -137,6 +181,72 @@ function optNum(source: Record<string, unknown>, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function optLimit(source: Record<string, unknown>, key: string): number | null {
+  const value = source[key];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function parsePending(raw: unknown): MobilePendingRaise | null {
+  if (!isPlainRecord(raw) || !hasStringField(raw, 'effectiveAtIso')) return null;
+  return { valueBrl: optLimit(raw, 'valueBrl'), effectiveAtIso: raw.effectiveAtIso };
+}
+
+function parseCaps(raw: unknown): { perTransferBrl: number; dailyBrl: number } {
+  const record = isPlainRecord(raw) ? raw : {};
+  return { perTransferBrl: num(record, 'perTransferBrl'), dailyBrl: num(record, 'dailyBrl') };
+}
+
+export function parseMobileCreditCards(raw: unknown): MobileCreditCard[] {
+  const cards: MobileCreditCard[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!isPlainRecord(item) || !hasStringField(item, 'id')) continue;
+    const status = str(item, 'invoiceStatus');
+    cards.push({
+      id: item.id,
+      cardName: str(item, 'cardName') || 'Cartão',
+      institution: str(item, 'institution'),
+      lastFourDigits: str(item, 'lastFourDigits'),
+      brand: str(item, 'brand'),
+      usedAmount: num(item, 'usedAmount'),
+      totalLimit: num(item, 'totalLimit'),
+      closingDay: num(item, 'closingDay'),
+      dueDay: num(item, 'dueDay'),
+      invoiceStatus: status === 'CLOSED' || status === 'PAID' ? status : 'OPEN',
+    });
+  }
+  return cards;
+}
+
+export function parseMobilePreferences(raw: Record<string, unknown>): MobilePreferences | null {
+  const server = isPlainRecord(raw.serverLimits) ? raw.serverLimits : null;
+  const prefs = isPlainRecord(raw.preferences) ? raw.preferences : null;
+  if (!server || !prefs) return null;
+  return {
+    serverLimits: {
+      day: parseCaps(server.day),
+      night: parseCaps(server.night),
+      nightStartHour: num(server, 'nightStartHour'),
+      nightEndHour: num(server, 'nightEndHour'),
+    },
+    dayDailyLimitBrl: optLimit(prefs, 'dayDailyLimitBrl'),
+    nightDailyLimitBrl: optLimit(prefs, 'nightDailyLimitBrl'),
+    emailReceipts: prefs.emailReceipts === true,
+    pendingDay: parsePending(prefs.pendingDay),
+    pendingNight: parsePending(prefs.pendingNight),
+  };
+}
+
+function parseSavingsBox(raw: unknown): MobileSavingsBox | null {
+  if (!isPlainRecord(raw) || !hasStringField(raw, 'id')) return null;
+  return {
+    id: raw.id,
+    name: str(raw, 'name'),
+    targetBrl: num(raw, 'targetBrl'),
+    savedBrl: num(raw, 'savedBrl'),
+    updatedAtIso: str(raw, 'updatedAtIso'),
+  };
+}
+
 function parseTransactionType(raw: string): MobileOverviewTransaction['type'] {
   return raw === 'INCOME' || raw === 'PIX_TRANSFER' ? raw : 'EXPENSE';
 }
@@ -176,7 +286,10 @@ export class NexoBffApiDataSource {
 
   private async _request(
     path: string,
-    init: { readonly method: 'GET' | 'POST'; readonly body?: Record<string, unknown> },
+    init: {
+      readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+      readonly body?: Record<string, unknown>;
+    },
   ): Promise<Either<Failure, Record<string, unknown>>> {
     const headers = await this.buildAuthHeaders();
     if (!headers) {
@@ -253,8 +366,91 @@ export class NexoBffApiDataSource {
     return right({
       accounts,
       transactions,
+      creditCards: parseMobileCreditCards(raw.creditCards),
       updatedAtIso: hasStringField(raw, 'updatedAtIso') ? raw.updatedAtIso : null,
     });
+  }
+
+  /** Limites próprios do usuário e preferência de comprovante por e-mail. */
+  public async fetchPreferences(): Promise<Either<Failure, MobilePreferences>> {
+    const result = await this._request('/api/preferences', { method: 'GET' });
+    if (result.isLeft()) return left(result.value);
+    const parsed = parseMobilePreferences(result.value);
+    return parsed ? right(parsed) : left(new NetworkFailure('O servidor não informou as preferências.'));
+  }
+
+  /**
+   * Grava as preferências. Reduzir vale na hora; aumentar só depois de 24 horas
+   * (o servidor decide e devolve o aumento agendado em `pendingDay`/`pendingNight`).
+   */
+  public async updatePreferences(params: {
+    readonly dayDailyLimitBrl: number | null;
+    readonly nightDailyLimitBrl: number | null;
+    readonly emailReceipts: boolean;
+  }): Promise<Either<Failure, MobilePreferences>> {
+    const result = await this._request('/api/preferences', {
+      method: 'PUT',
+      body: { ...params },
+    });
+    if (result.isLeft()) return left(result.value);
+    const parsed = parseMobilePreferences(result.value);
+    return parsed ? right(parsed) : left(new NetworkFailure('O servidor não confirmou as preferências.'));
+  }
+
+  /** Cadastra o aparelho para receber push. */
+  public async registerDevice(params: {
+    readonly expoPushToken: string;
+    readonly platform: 'ios' | 'android';
+    readonly deviceName: string;
+  }): Promise<Either<Failure, true>> {
+    const result = await this._request('/api/v1/mobile/devices', {
+      method: 'POST',
+      body: { ...params },
+    });
+    return result.isLeft() ? left(result.value) : right(true);
+  }
+
+  public async unregisterDevice(expoPushToken: string): Promise<Either<Failure, true>> {
+    const result = await this._request('/api/v1/mobile/devices', {
+      method: 'DELETE',
+      body: { expoPushToken },
+    });
+    return result.isLeft() ? left(result.value) : right(true);
+  }
+
+  /** Caixinhas (metas de economia). Não movimentam dinheiro. */
+  public async fetchSavingsBoxes(): Promise<Either<Failure, readonly MobileSavingsBox[]>> {
+    const result = await this._request('/api/v1/mobile/savings-boxes', { method: 'GET' });
+    if (result.isLeft()) return left(result.value);
+    const boxes: MobileSavingsBox[] = [];
+    for (const item of Array.isArray(result.value.boxes) ? result.value.boxes : []) {
+      const box = parseSavingsBox(item);
+      if (box) boxes.push(box);
+    }
+    return right(boxes);
+  }
+
+  public async saveSavingsBox(params: {
+    readonly id: string | null;
+    readonly name: string;
+    readonly targetBrl: number;
+    readonly savedBrl: number;
+  }): Promise<Either<Failure, MobileSavingsBox>> {
+    const result = await this._request('/api/v1/mobile/savings-boxes', {
+      method: 'PUT',
+      body: { ...params },
+    });
+    if (result.isLeft()) return left(result.value);
+    const box = parseSavingsBox(result.value.box);
+    return box ? right(box) : left(new NetworkFailure('O servidor não confirmou a caixinha.'));
+  }
+
+  public async deleteSavingsBox(id: string): Promise<Either<Failure, true>> {
+    const result = await this._request('/api/v1/mobile/savings-boxes', {
+      method: 'DELETE',
+      body: { id },
+    });
+    return result.isLeft() ? left(result.value) : right(true);
   }
 
   /** Saldo da conta Asaas. Falha explícita quando o servidor não informa o saldo. */

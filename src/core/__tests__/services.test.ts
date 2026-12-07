@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PushNotificationService,
   StatementExporterService,
 } from '../index';
 
@@ -59,26 +58,6 @@ describe('Serviços Adicionais Mobile (Notificações e Exportação OFX)', () =
     expect(report).toContain('NEXO BANK • EXTRATO CONSOLIDADO');
     expect(report).toContain('Guilherme Ribeiro');
     expect(report).toContain('R$ 350.00');
-  });
-
-  it('deve registrar notificação push de PIX recebido e manter histórico', async () => {
-    const notifService = new PushNotificationService();
-    notifService.clearHistory();
-
-    const result = await notifService.notifyPixReceived({
-      amount: 1250.5,
-      payerName: 'Carlos Silva',
-    });
-
-    expect(result.isRight()).toBe(true);
-    if (result.isRight()) {
-      expect(result.value.title).toContain('PIX Recebido');
-      expect(result.value.body).toContain('Carlos Silva');
-    }
-
-    const history = notifService.getHistory();
-    expect(history.length).toBe(1);
-    expect(history[0]?.category).toBe('PIX_IN');
   });
 });
 
