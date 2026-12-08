@@ -133,4 +133,12 @@ export class PushRegistrationService {
     await this._store.removeItem(TOKEN_KEY);
     return right(true);
   }
+
+  /**
+   * Esquece o token só no aparelho, sem chamar o servidor. Usado depois da
+   * exclusão da conta: o servidor já apagou os aparelhos junto com a conta.
+   */
+  public async forgetLocal(): Promise<void> {
+    await this._store.removeItem(TOKEN_KEY);
+  }
 }

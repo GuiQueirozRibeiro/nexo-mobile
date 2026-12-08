@@ -41,6 +41,8 @@ interface SecuritySettingsScreenProps {
   readonly pushEnabled: boolean;
   /** Liga ou desliga os alertas; devolve mensagem de erro ou `null`. */
   readonly onTogglePush: (enable: boolean) => Promise<string | null>;
+  /** Abre a exclusão da conta (pedido da Apple: excluir dentro do app). */
+  readonly onOpenAccountDeletion: () => void;
   readonly onBack: () => void;
 }
 
@@ -56,6 +58,7 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
   network,
   pushEnabled,
   onTogglePush,
+  onOpenAccountDeletion,
   onBack,
 }) => {
   const [isSaving, setIsSaving] = useState(false);
@@ -309,6 +312,21 @@ export const SecuritySettingsScreen: React.FC<SecuritySettingsScreenProps> = ({
             )}
           </View>
         </View>
+
+        <Text style={styles.sectionTitle}>CONTA</Text>
+        <View style={styles.card}>
+          <Text style={styles.rowDesc}>
+            Apaga seu perfil e seus dados no Nexo, no app e no portal. Pede a palavra EXCLUIR e
+            biometria (ou senha e código por e-mail). Não pode ser desfeito.
+          </Text>
+          <TouchableOpacity
+            style={styles.dangerButton}
+            onPress={onOpenAccountDeletion}
+            accessibilityRole="button"
+          >
+            <Text style={styles.dangerButtonText}>Excluir minha conta</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -372,4 +390,12 @@ const styles = StyleSheet.create({
   },
   secondaryButtonText: { color: '#ff5500', fontSize: 13, fontWeight: '600' },
   buttonDisabled: { opacity: 0.4 },
+  dangerButton: {
+    borderWidth: 1,
+    borderColor: '#dc2626',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  dangerButtonText: { color: '#f87171', fontSize: 13, fontWeight: '700' },
 });

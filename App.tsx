@@ -34,8 +34,10 @@ import {
   DeviceSecureStore,
   type SecuritySettings,
   SecuritySettingsStore,
+  ValidationFailure,
   evaluateStreetMode,
   isLoosening,
+  left,
   shouldLockOnResume,
   streetModeRefusal,
 } from './src/core';
@@ -44,6 +46,7 @@ import {
   installForegroundNotificationHandler,
 } from './src/core/notifications/push-registration.service';
 import { NetworkContextService } from './src/core/security/network-context.service';
+import type { AccountDeletionDeps } from './src/core/account/account-deletion.flow';
 import {
   AssistantChatDataSource,
   type AssistantPixAction,
@@ -52,6 +55,7 @@ import {
   NexoBffApiDataSource,
   type StreamingFetch,
 } from './src/data';
+import { AccountDeletionScreen } from './src/presentation/mobile/screens/AccountDeletionScreen';
 import { AppLockScreen } from './src/presentation/mobile/screens/AppLockScreen';
 import { AssistantScreen } from './src/presentation/mobile/screens/AssistantScreen';
 import { CardsScreen } from './src/presentation/mobile/screens/CardsScreen';
@@ -80,7 +84,11 @@ const authService = new AuthSessionService(
   process.env.EXPO_PUBLIC_FIREBASE_API_KEY ?? '',
 );
 
-const bffClient = new NexoBffApiDataSource(() => authService.getIdToken());
+const bffClient = new NexoBffApiDataSource(
+  () => authService.getIdToken(),
+  undefined,
+  () => authService.getFreshIdToken(),
+);
 const settingsStore = new SecuritySettingsStore(secureStore);
 const networkService = new NetworkContextService();
 const biometricService = new BiometricSecurityService();
@@ -110,7 +118,8 @@ type ActiveScreen =
   | 'ASSISTANT'
   | 'CARDS'
   | 'SAVINGS'
-  | 'SECURITY_SETTINGS';
+  | 'SECURITY_SETTINGS'
+  | 'ACCOUNT_DELETION';
 
 /** Tela aberta ao tocar numa notificação, conforme o `kind` enviado pelo servidor. */
 function screenForNotification(kind: unknown): ActiveScreen | null {
@@ -318,13 +327,8 @@ export default function App() {
     [applySettings, refreshData],
   );
 
-  const handleSignOut = useCallback(() => {
-    // Descadastra o aparelho antes de apagar o token da sessão: `signOut` só
-    // roda depois que o pedido ao servidor terminar (com sucesso ou não).
-    void (async () => {
-      await pushService.disable().catch(() => undefined);
-      await authService.signOut();
-    })();
+  /** Zera o estado da tela e volta ao login. Não mexe no cofre nem no servidor. */
+  const resetToLogin = useCallback(() => {
     pushSyncedRef.current = false;
     setPushEnabled(false);
     applySettings(DEFAULT_SECURITY_SETTINGS);
@@ -339,6 +343,49 @@ export default function App() {
     setCurrentScreen('DASHBOARD');
     setIsLocked(true);
   }, [applySettings]);
+
+  const handleSignOut = useCallback(() => {
+    // Descadastra o aparelho antes de apagar o token da sessão: `signOut` só
+    // roda depois que o pedido ao servidor terminar (com sucesso ou não).
+    void (async () => {
+      await pushService.disable().catch(() => undefined);
+      await authService.signOut();
+    })();
+    resetToLogin();
+  }, [resetToLogin]);
+
+  /** Peças do fluxo de exclusão de conta, presas à sessão atual. */
+  const accountDeletionDeps = useMemo<AccountDeletionDeps | null>(() => {
+    if (!session) return null;
+    const { uid, email } = session;
+    return {
+      api: bffClient,
+      hasBiometrics: async () => {
+        const caps = await biometricService.getCapabilities();
+        return caps.hasHardware && caps.isEnrolled && caps.primaryType !== 'NONE';
+      },
+      confirmBiometrics: () =>
+        biometricService.authenticateAppUnlock({
+          promptMessage: 'Confirme a exclusão da sua conta',
+          allowDevicePasscode: false,
+        }),
+      verifyPassword: async (password) => {
+        const result = await authService.signIn(email, password);
+        if (result.isRight() && result.value.uid !== uid) {
+          await authService.signOut();
+          return left(new ValidationFailure('A senha não é desta conta.'));
+        }
+        return result;
+      },
+      clearLocalData: async () => {
+        // O servidor já apagou a conta e os aparelhos: limpa só o cofre local.
+        await settingsStore.clear(uid).catch(() => undefined);
+        await pushService.forgetLocal().catch(() => undefined);
+        await Notifications.setBadgeCountAsync(0).catch(() => undefined);
+        await authService.signOut();
+      },
+    };
+  }, [session]);
 
   const goToDashboard = useCallback(() => {
     setPixPrefill(undefined);
@@ -519,7 +566,17 @@ export default function App() {
           network={networkService}
           pushEnabled={pushEnabled}
           onTogglePush={handleTogglePush}
+          onOpenAccountDeletion={() => setCurrentScreen('ACCOUNT_DELETION')}
           onBack={goToDashboard}
+        />
+      )}
+
+      {currentScreen === 'ACCOUNT_DELETION' && accountDeletionDeps && (
+        <AccountDeletionScreen
+          deps={accountDeletionDeps}
+          email={session.email}
+          onBack={() => setCurrentScreen('SECURITY_SETTINGS')}
+          onDeleted={resetToLogin}
         />
       )}
 

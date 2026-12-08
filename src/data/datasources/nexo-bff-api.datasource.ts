@@ -251,12 +251,29 @@ function parseTransactionType(raw: string): MobileOverviewTransaction['type'] {
   return raw === 'INCOME' || raw === 'PIX_TRANSFER' ? raw : 'EXPENSE';
 }
 
+/** Recusa do servidor na exclusão de conta, com o motivo e o suporte. */
+export interface AccountDeletionRefusal {
+  readonly error: string;
+  readonly reason: string | null;
+  readonly supportEmail: string | null;
+}
+
+export type AccountDeletionCodeResult =
+  | { readonly ok: true; readonly emailMasked: string; readonly expiresInMinutes: number }
+  | ({ readonly ok: false } & AccountDeletionRefusal);
+
+export type AccountDeletionResult =
+  | { readonly ok: true }
+  | ({ readonly ok: false } & AccountDeletionRefusal);
+
 export class NexoBffApiDataSource {
   private readonly _baseUrl: string;
 
   public constructor(
     private readonly _getIdToken: IdTokenProvider,
     baseUrl?: string,
+    /** Token renovado na hora; usado só na exclusão de conta. */
+    private readonly _getFreshIdToken: IdTokenProvider = _getIdToken,
   ) {
     const envUrl =
       typeof process !== 'undefined'
@@ -274,8 +291,8 @@ export class NexoBffApiDataSource {
   }
 
   /** Cabeçalhos autenticados, ou `null` quando não há sessão válida. */
-  public async buildAuthHeaders(): Promise<Record<string, string> | null> {
-    const token = await this._getIdToken();
+  public async buildAuthHeaders(fresh = false): Promise<Record<string, string> | null> {
+    const token = await (fresh ? this._getFreshIdToken() : this._getIdToken());
     if (!token) return null;
     return {
       'Content-Type': 'application/json',
@@ -637,5 +654,59 @@ export class NexoBffApiDataSource {
       ...(params.amount !== null ? { amount: params.amount } : {}),
     });
     return result.isLeft() ? left(result.value) : this._toPaymentResult(result.value);
+  }
+
+  /**
+   * Pedido com o corpo de erro inteiro: a exclusão de conta precisa do motivo
+   * (`reason`) e do contato do suporte, não só da mensagem.
+   */
+  private async _requestDetailed(
+    path: string,
+    method: 'POST' | 'DELETE',
+    body?: Record<string, unknown>,
+  ): Promise<{ readonly ok: true; readonly body: Record<string, unknown> } | ({ readonly ok: false } & AccountDeletionRefusal)> {
+    // O DELETE da conta exige token emitido há menos de 5 minutos.
+    const headers = await this.buildAuthHeaders(method === 'DELETE');
+    if (!headers) return { ok: false, error: SESSION_REQUIRED, reason: null, supportEmail: null };
+    let res: Response;
+    try {
+      res = await fetch(`${this._baseUrl}${path}`, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      return { ok: false, error: 'Sem conexão com o servidor.', reason: null, supportEmail: null };
+    }
+    const raw: unknown = await res.json().catch(() => null);
+    if (res.ok && isPlainRecord(raw)) return { ok: true, body: raw };
+    const record = isPlainRecord(raw) ? raw : {};
+    const support = isPlainRecord(record.support) ? record.support : null;
+    return {
+      ok: false,
+      error: hasStringField(record, 'error') ? record.error : `O servidor respondeu com HTTP ${res.status}.`,
+      reason: hasStringField(record, 'reason') ? record.reason : null,
+      supportEmail: support && hasStringField(support, 'email') ? support.email : null,
+    };
+  }
+
+  /** Envia para o e-mail da conta o código que confirma a exclusão. */
+  public async requestAccountDeletionCode(): Promise<AccountDeletionCodeResult> {
+    const result = await this._requestDetailed('/api/v1/mobile/account/deletion-code', 'POST');
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      emailMasked: hasStringField(result.body, 'emailMasked') ? result.body.emailMasked : 'seu e-mail',
+      expiresInMinutes: hasNumberField(result.body, 'expiresInMinutes') ? result.body.expiresInMinutes : 10,
+    };
+  }
+
+  /** Exclui a conta no servidor. `code` só quando o código por e-mail foi pedido. */
+  public async deleteAccount(params: { readonly code: string | null }): Promise<AccountDeletionResult> {
+    const result = await this._requestDetailed('/api/v1/mobile/account', 'DELETE', {
+      confirmation: 'EXCLUIR',
+      ...(params.code ? { code: params.code } : {}),
+    });
+    return result.ok ? { ok: true } : result;
   }
 }

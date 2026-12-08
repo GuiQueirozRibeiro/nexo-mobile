@@ -227,6 +227,12 @@ export class AuthSessionService {
   }
 
   /** Descarta o ID Token da memória. Chamado quando o aplicativo bloqueia. */
+  /** Token recém-emitido (renova agora). A exclusão de conta exige token recente. */
+  public async getFreshIdToken(): Promise<string | null> {
+    this.forgetIdToken();
+    return this.getIdToken();
+  }
+
   public forgetIdToken(): void {
     this._idToken = null;
     this._idTokenExpiresAtMs = 0;
